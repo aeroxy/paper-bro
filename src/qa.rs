@@ -14,7 +14,8 @@
 //!   330 px wide instead of 700. Failing to start or freezing there fails
 //!   the lab; canvas text that runs off its canvas or onto other text is a
 //!   note (`LabReport::phone`), which a build sends to the lesson's repair
-//!   but never drops a lab for, and a republish only prints.
+//!   but never drops a lab for. A republish prints it; with `--fix` it has
+//!   the lab written again (main.rs).
 //! - Runs take turns (one browser at a time), and the browser exits after
 //!   each run, so nothing stays resident.
 
@@ -84,6 +85,10 @@ pub struct LabReport {
     /// width. Not a failure: `ok` doesn't count it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub phone: Vec<String>,
+    /// Whether that check ran to the end: if it didn't, an empty `phone`
+    /// says nothing about the lab.
+    #[serde(default)]
+    pub phone_measured: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screenshot_jpeg_b64: Option<String>,
 }
@@ -445,7 +450,10 @@ async fn check_phone(browser: &Browser, served: &Arc<Served>, n: usize, r: &mut 
                     hung = true;
                 }
                 Ok(v) => match phone_texts(&v.as_str().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null)) {
-                    Ok(notes) => r.phone = notes,
+                    Ok(notes) => {
+                        r.phone = notes;
+                        r.phone_measured = true;
+                    }
                     Err(why) => log::warn!("qa lab {n}: {why}"),
                 },
             }
