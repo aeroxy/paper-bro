@@ -184,6 +184,18 @@ async fn read_off_thread<T: Send + 'static>(limit: Duration, work: impl FnOnce()
     }
 }
 
+/// The paper as the model reads it: arXiv's HTML rendering if there is one,
+/// else its e-print (LaTeX source or PDF).
+pub async fn read_paper(app: &App, meta: &Meta) -> Result<Paper> {
+    match app.arxiv.html(&meta.id, meta.version).await? {
+        Some((url, html)) => ingest::from_latexml(&url, &html),
+        None => match app.arxiv.eprint(&meta.id, meta.version).await? {
+            Some(bytes) => read_eprint(bytes, app.cfg.pdf).await,
+            None => Err(Unsupported("arXiv has no readable version of this paper".into()).into()),
+        },
+    }
+}
+
 /// Turn a downloaded e-print into a paper. A PDF's pages are drawn, or only
 /// counted when the PDF is sent whole, in a process of their own (pdf.rs); a
 /// source archive is read here, off the async threads.
@@ -358,6 +370,47 @@ fn labs_to_test(lessons: &[Lesson]) -> Vec<usize> {
     (0..lessons.len()).filter(|&i| !lessons[i].lab_dropped).collect()
 }
 
+/// The labs browser QA flagged in a finished course, written again with each
+/// lesson's prose kept as it is (`republish --fix`). `problems` maps a lesson
+/// (from 0) to what QA found in its lab. A rewrite still has to pass QA; one
+/// that failed, or that uses a banned API, is an error here, and the caller
+/// keeps the lab it had. Also returns what the calls cost.
+pub async fn fix_labs(
+    app: &Arc<App>,
+    meta: &Meta,
+    paper: &Paper,
+    outline: &Outline,
+    lessons: &[Lesson],
+    problems: &BTreeMap<usize, Vec<String>>,
+) -> (Vec<(usize, Result<Lesson>)>, Value) {
+    let job = Job { app: app.clone(), id: meta.id.clone(), usage: Mutex::new(Usage::default()) };
+    let paper_msg = paper_message(meta, paper);
+    let fixed = futures::stream::iter(problems.iter())
+        .map(|(&i, found)| {
+            let (job, paper_msg) = (&job, &paper_msg);
+            async move {
+                let asked: Vec<String> = std::iter::once(LAB_ONLY.to_string()).chain(found.iter().cloned()).collect();
+                let rewrite = job.write_lesson(paper_msg, outline, i, Some((&lessons[i], &asked))).await.and_then(|new| {
+                    let hits = banned(&new);
+                    if hits.is_empty() { Ok(keep_prose(&lessons[i], new)) } else { bail!("{}", hits.join("; ")) }
+                });
+                (i, rewrite)
+            }
+        })
+        .buffered(6)
+        .collect()
+        .await;
+    (fixed, job.usage_json())
+}
+
+/// What a lab-only rewrite is told before QA's findings.
+const LAB_ONLY: &str = "only the lab is written again this time: return prose_html, figure and figure_note exactly as they are, and change only the lab";
+
+/// A rewritten lesson with the earlier one's prose and figure: only its lab is new.
+fn keep_prose(old: &Lesson, new: Lesson) -> Lesson {
+    Lesson { prose_html: old.prose_html.clone(), figure: old.figure.clone(), figure_note: old.figure_note.clone(), ..new }
+}
+
 impl Job {
     fn add(&self, u: Usage) {
         self.usage.lock().unwrap().add(&u);
@@ -444,13 +497,7 @@ impl Job {
             Some(p) => p,
             None => {
                 self.stage("ingest", "Reading the paper from arXiv").await;
-                let paper = match app.arxiv.html(&meta.id, meta.version).await? {
-                    Some((url, html)) => ingest::from_latexml(&url, &html)?,
-                    None => match app.arxiv.eprint(&meta.id, meta.version).await? {
-                        Some(bytes) => read_eprint(bytes, app.cfg.pdf).await?,
-                        None => return Err(Unsupported("arXiv has no readable version of this paper".into()).into()),
-                    },
-                };
+                let paper = read_paper(app, &meta).await?;
                 db::set_source_kind(&app.pool, &self.id, &paper.kind).await?;
                 if !paper.pages.is_empty() {
                     self.note(&format!("the paper is a PDF only: the model reads its {} pages as images", paper.pages.len())).await;
@@ -926,6 +973,28 @@ mod tests {
     fn a_lab_dropped_by_an_earlier_attempt_is_not_tested_again() {
         assert_eq!(labs_to_test(&[lesson(false), lesson(true), lesson(false)]), vec![0, 2]);
         assert!(labs_to_test(&[lesson(true)]).is_empty());
+    }
+
+    #[test]
+    fn a_lab_only_rewrite_keeps_the_prose_and_figure_and_takes_only_the_new_lab() {
+        let old = Lesson {
+            prose_html: "<p>old prose</p>".into(),
+            figure: "F2".into(),
+            figure_note: "Look at the left panel.".into(),
+            lab_js: "draw(700)".into(),
+            ..lesson(false)
+        };
+        let new = Lesson {
+            prose_html: "<p>reworded</p>".into(),
+            figure: String::new(),
+            figure_note: String::new(),
+            lab_html: "<canvas id=c></canvas>".into(),
+            lab_js: "draw(c.clientWidth)".into(),
+            ..lesson(false)
+        };
+        let kept = keep_prose(&old, new);
+        assert_eq!((kept.prose_html.as_str(), kept.figure.as_str(), kept.figure_note.as_str()), ("<p>old prose</p>", "F2", "Look at the left panel."));
+        assert_eq!((kept.lab_html.as_str(), kept.lab_js.as_str()), ("<canvas id=c></canvas>", "draw(c.clientWidth)"));
     }
 
     fn meta() -> Meta {
