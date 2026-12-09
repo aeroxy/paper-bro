@@ -15,7 +15,7 @@
 }
 *{box-sizing:border-box}
 html{scroll-behavior:smooth;scroll-padding-top:76px}[tabindex="-1"]:focus,[tabindex="-1"]:focus-visible{outline:none;border-radius:0}
-body{margin:0;background:var(--paper);color:var(--fg);font:14px/1.6 var(--sans);-webkit-font-smoothing:antialiased;overflow-wrap:anywhere}
+body{margin:0;background:var(--paper);color:var(--fg);font:14px/1.6 var(--sans);-webkit-font-smoothing:antialiased;overflow-wrap:break-word}
 .grid-bg{position:fixed;inset:0;pointer-events:none;opacity:.35;z-index:0;
   background-image:linear-gradient(to right,rgba(11,11,11,.05) 1px,transparent 1px),linear-gradient(to bottom,rgba(11,11,11,.05) 1px,transparent 1px);
   background-size:28px 28px;mask-image:radial-gradient(ellipse at center,black 60%,transparent 85%);-webkit-mask-image:radial-gradient(ellipse at center,black 60%,transparent 85%)}
@@ -40,7 +40,7 @@ a{color:var(--action)}a:hover{color:var(--action-700)}
 
 .eyebrow{font-family:var(--mono);font-size:11px;font-weight:500;letter-spacing:.14em;text-transform:uppercase;color:var(--fg-3)}
 .eyebrow .sep{color:var(--action);margin:0 6px}
-h1.display{font-size:clamp(34px,5.6vw,60px);line-height:.98;letter-spacing:-.045em;font-weight:800;margin:16px 0 18px}
+h1.display{font-size:clamp(34px,5.6vw,60px);line-height:.98;letter-spacing:-.045em;font-weight:800;margin:16px 0 18px;overflow-wrap:anywhere}
 h2{font-size:clamp(26px,4vw,40px);line-height:1;letter-spacing:-.04em;font-weight:800;margin:18px 0 16px}
 h3{font-size:17px;font-weight:700;letter-spacing:-.01em;margin:22px 0 6px}
 h4{font-size:15px;font-weight:700;margin:18px 0 4px}
@@ -107,9 +107,7 @@ section.lesson{padding:44px 0 48px;border-bottom:1px solid var(--border)}
 .steps li{counter-increment:s;display:flex;gap:12px;align-items:flex-start;color:var(--fg-2);font-size:15px}
 .steps li::before{content:counter(s,decimal-leading-zero);font-family:var(--mono);font-size:11px;font-weight:700;color:var(--fg-3);border:1px solid var(--border);border-radius:var(--r-xs);padding:2px 6px;background:var(--surface);margin-top:2px}
 .formula{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-md);padding:12px 16px;margin:6px 0 16px;color:var(--fg);max-width:700px;overflow-x:auto}
-/* Long words wrap anywhere (body), so a 320 px screen never scrolls sideways;
-   a table keeps its words whole and scrolls by itself instead. */
-.content table{border-collapse:collapse;margin:12px 0 18px;font-size:14px;max-width:700px;display:block;overflow-x:auto;overflow-wrap:normal}
+.content table{border-collapse:collapse;margin:12px 0 18px;font-size:14px;max-width:700px;display:block;overflow-x:auto}
 .content th,.content td{border:1px solid var(--border);padding:6px 10px;text-align:left;color:var(--fg-2)}
 .content th{background:var(--sunken);color:var(--fg)}
 
