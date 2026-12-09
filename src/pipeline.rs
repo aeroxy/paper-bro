@@ -843,9 +843,10 @@ impl Job {
         Ok(fixed.quiz)
     }
 
-    /// What still needs fixing, by lesson index: browser QA failures, banned
-    /// APIs, reviewer findings, KaTeX errors traced back to a lesson, formulas
-    /// that read like a sentence, and prose that ran on past the lesson.
+    /// What still needs fixing, by lesson index: browser QA failures, canvas
+    /// text that doesn't fit at phone width, banned APIs, reviewer findings,
+    /// KaTeX errors traced back to a lesson, formulas that read like a
+    /// sentence, and prose that ran on past the lesson.
     fn problems(&self, lessons: &[Lesson], report: &qa::Report, review: Option<&Review>, which: &[usize]) -> BTreeMap<usize, Vec<String>> {
         let mut out: BTreeMap<usize, Vec<String>> = BTreeMap::new();
         for &i in which {
@@ -853,8 +854,13 @@ impl Job {
             if !p.is_empty() {
                 log::warn!("[{}] lesson {} lab uses banned APIs (bug or injection): {p:?}", self.id, i + 1);
             }
-            if let Some(r) = report.lab(i + 1).filter(|r| !r.ok) {
-                p.extend(r.problems.iter().cloned());
+            if let Some(r) = report.lab(i + 1) {
+                if !r.ok {
+                    p.extend(r.problems.iter().cloned());
+                }
+                // Not a failure, so never a reason to drop the lab, but worth
+                // a repair while the lesson is being written.
+                p.extend(r.phone.iter().cloned());
             }
             if let Some(rv) = review.and_then(|rv| rv.lessons.iter().find(|l| l.lesson as usize == i + 1)) {
                 if rv.verdict == "fix" {

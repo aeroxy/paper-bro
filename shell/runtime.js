@@ -40,7 +40,8 @@ document.addEventListener('DOMContentLoaded', function () {
   var srcdoc = function (lab, title) {
     title = String(title).replace(/&/g, '&amp;').replace(/</g, '&lt;');
     return '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>' + title + '</title>' + D.labHead + (lab.tex ? D.labTex : '') +
-      '<style>' + D.labCss + '\n' + lab.css + '</style><script>' + D.labJs + '<\/script></head><body>' +
+      '<style>' + D.labCss + '\n' + lab.css + '</style>' + (D.labQa ? '<script>' + D.labQa + '<\/script>' : '') +
+      '<script>' + D.labJs + '<\/script></head><body>' +
       '<div id="lab-root">' + lab.html + '</div><script>PB.__run(function(){\n' + lab.js + '\n});<\/script></body></html>';
   };
   $$('iframe.lab-frame').forEach(function (ifr) {
@@ -65,16 +66,22 @@ document.addEventListener('DOMContentLoaded', function () {
     else if (m.type === 'ready') { st.state = 'ready'; settle(); }
     else if (m.type === 'failed') { st.state = 'failed'; settle(); }
     else if (m.type === 'error') { st.errors.push(String(m.message).slice(0, 300)); reportError(f.id, m.message); }
-    else if (m.type === 'selftest' && waiting[f.id]) { waiting[f.id](m.result); delete waiting[f.id]; }
+    else if ((m.type === 'selftest' || m.type === 'texts') && waiting[f.id + ' ' + m.type]) {
+      waiting[f.id + ' ' + m.type](m.result); delete waiting[f.id + ' ' + m.type];
+    }
   });
-  qa.selftest = function (id) {
+  var ask = function (id, type) {
     var f = frames.filter(function (x) { return x.id === id; })[0];
     if (!f) return Promise.reject(new Error('no lab ' + id));
     return new Promise(function (resolve) {
-      waiting[id] = resolve;
-      f.el.contentWindow.postMessage({ pb: 1, type: 'selftest' }, '*');
+      waiting[id + ' ' + type] = resolve;
+      f.el.contentWindow.postMessage({ pb: 1, type: type }, '*');
     });
   };
+  qa.selftest = function (id) { return ask(id, 'selftest'); };
+  // Canvas text off its canvas or over other text, from the recorder that
+  // only QA's own pages carry (shell/labqa.js); null on any other page.
+  qa.texts = function (id) { return D.labQa ? ask(id, 'texts') : Promise.resolve(null); };
   qa.katexErrors = function () { return $$('.katex-error').map(function (e) { return e.textContent.slice(0, 120); }); };
   // Every formula's TeX and where it is, for QA to find money written with $
   // (qa.rs): the page's, and the quiz explanations', which render only once

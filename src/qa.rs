@@ -10,6 +10,11 @@
 //! - Each lab is tested on a page of its own, so a hang or an error is pinned
 //!   on the right lab, then the full page is checked for page-level errors,
 //!   KaTeX errors and overflow at phone width.
+//! - Each lab is also loaded afresh at phone width, where its frame is about
+//!   330 px wide instead of 700. Failing to start or freezing there fails
+//!   the lab; canvas text that runs off its canvas or onto other text is a
+//!   note (`LabReport::phone`), which a build sends to the lesson's repair
+//!   but never drops a lab for, and a republish only prints.
 //! - Runs take turns (one browser at a time), and the browser exits after
 //!   each run, so nothing stays resident.
 
@@ -36,6 +41,9 @@ use std::time::Duration;
 use tokio::sync::Mutex as AsyncMutex;
 
 pub const ORIGIN: &str = "https://qa.paper-bro.invalid";
+
+/// The phone a lab and the page are checked at, in CSS px: a common size.
+const PHONE: (i64, i64) = (390, 844);
 
 /// One browser at a time, across every job.
 static TURN: AsyncMutex<()> = AsyncMutex::const_new(());
@@ -72,6 +80,10 @@ pub struct LabReport {
     pub lesson: usize,
     pub ok: bool,
     pub problems: Vec<String>,
+    /// Canvas text that runs off its canvas or onto other text at phone
+    /// width. Not a failure: `ok` doesn't count it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub phone: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screenshot_jpeg_b64: Option<String>,
 }
@@ -331,11 +343,7 @@ async fn check_lab(browser: &Browser, served: &Arc<Served>, n: usize, screenshot
         r.problems.push("the lab froze the page while starting (an endless loop?)".into());
         hung = true;
     }
-    let state = eval(&page, &format!("JSON.stringify(window.__pbQa.labs.l{n} || null)"), Duration::from_secs(5))
-        .await
-        .ok()
-        .and_then(|v| v.as_str().and_then(|s| serde_json::from_str::<Value>(s).ok()))
-        .unwrap_or(Value::Null);
+    let state = lab_state(&page, n).await;
     match state["state"].as_str() {
         Some("ready") => {}
         Some("failed") => r.problems.push("the lab threw an error while starting and showed its fallback".into()),
@@ -386,11 +394,126 @@ async fn check_lab(browser: &Browser, served: &Arc<Served>, n: usize, screenshot
     for e in errors.lock().unwrap().iter() {
         r.problems.push(e.clone());
     }
+    if !hung {
+        let _ = tokio::time::timeout(Duration::from_secs(5), page.close()).await;
+        if state["state"].as_str() == Some("ready") {
+            hung = check_phone(browser, served, n, &mut r).await?;
+        }
+    }
     r.ok = r.problems.is_empty();
+    Ok((r, hung))
+}
+
+/// What the runtime knows of lab `n`: its state and the errors it reported.
+async fn lab_state(page: &Page, n: usize) -> Value {
+    eval(page, &format!("JSON.stringify(window.__pbQa.labs.l{n} || null)"), Duration::from_secs(5))
+        .await
+        .ok()
+        .and_then(|v| v.as_str().and_then(|s| serde_json::from_str::<Value>(s).ok()))
+        .unwrap_or(Value::Null)
+}
+
+/// Lab `n` loaded again, fresh, at phone width, as a phone first shows it.
+/// Failing to start there, freezing, or an error not seen on the computer
+/// goes in `problems`, as it would there; canvas text off its canvas or over
+/// other text goes in `phone`. Returns whether the lab froze the renderer.
+async fn check_phone(browser: &Browser, served: &Arc<Served>, n: usize, r: &mut LabReport) -> Result<bool> {
+    let (page, errors) = open(browser, served).await?;
+    if let Err(e) = page.execute(SetDeviceMetricsOverrideParams::new(PHONE.0, PHONE.1, 2.0, true)).await {
+        log::warn!("qa lab {n}: no phone-width check, the browser wouldn't emulate a phone: {e}");
+        let _ = tokio::time::timeout(Duration::from_secs(5), page.close()).await;
+        return Ok(false);
+    }
+    let nav = tokio::time::timeout(Duration::from_secs(20), page.goto(format!("{ORIGIN}/lab/{n}"))).await;
+    if !matches!(nav, Ok(Ok(_))) {
+        r.problems.push("at phone width, the lab page didn't finish loading (it may hang on load)".into());
+        return Ok(true);
+    }
+    if !wait_ready(&page, Duration::from_secs(18)).await {
+        r.problems.push("at phone width, the lab froze the page while starting (an endless loop?)".into());
+        return Ok(true);
+    }
+    let state = lab_state(&page, n).await;
+    let mut hung = false;
+    match state["state"].as_str() {
+        Some("ready") => {
+            // A lab that animates in has drawn its first state by now.
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            match eval(&page, &format!("window.__pbQa.texts('l{n}').then(r => JSON.stringify(r))"), Duration::from_secs(10)).await {
+                Err(_) => {
+                    r.problems.push("at phone width, the lab stopped responding (an endless loop?)".into());
+                    hung = true;
+                }
+                Ok(v) => match phone_texts(&v.as_str().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null)) {
+                    Ok(notes) => r.phone = notes,
+                    Err(why) => log::warn!("qa lab {n}: {why}"),
+                },
+            }
+        }
+        Some("failed") => r.problems.push("at phone width, the lab threw an error while starting and showed its fallback".into()),
+        _ => r.problems.push("at phone width, the lab never started (hung, or a syntax error)".into()),
+    }
+    // An error the computer's run reported already is not reported twice.
+    let known = |p: &[String], e: &str| p.iter().any(|q| q == e || q.ends_with(&format!(": {e}")));
+    let lab_errors: Vec<String> = state["errors"].as_array().into_iter().flatten().filter_map(|e| e.as_str().map(String::from)).collect();
+    for e in lab_errors {
+        if !known(&r.problems, &e) {
+            r.problems.push(format!("error at phone width: {e}"));
+        }
+    }
+    let page_errors = errors.lock().unwrap().clone();
+    for e in page_errors {
+        if !known(&r.problems, &e) {
+            r.problems.push(format!("at phone width, {e}"));
+        }
+    }
     if !hung {
         let _ = tokio::time::timeout(Duration::from_secs(5), page.close()).await;
     }
-    Ok((r, hung))
+    Ok(hung)
+}
+
+/// What the canvas text check at phone width means: one note per canvas and
+/// kind, text off the canvas or over other text, with a few examples each.
+/// Err when the check couldn't run, which is QA's problem, not the lab's.
+fn phone_texts(v: &Value) -> Result<Vec<String>, String> {
+    if v.is_null() {
+        return Err("the canvas text check returned no result".into());
+    }
+    if let Some(e) = v["error"].as_str() {
+        return Err(format!("the canvas text check failed: {e}"));
+    }
+    let found = v["found"].as_array().ok_or("the canvas text check returned no list")?;
+    let total = v["canvases"].as_u64().unwrap_or(0);
+    let quote = |s: &Value| format!("\"{}\"", s.as_str().unwrap_or(""));
+    let more = |shown: usize, all: u64| if all as usize > shown { format!(", and {} more", all as usize - shown) } else { String::new() };
+    let mut out = Vec::new();
+    for c in found {
+        let name = match c["id"].as_str().filter(|id| !id.is_empty()) {
+            Some(id) => format!("the canvas #{id}"),
+            None => format!("canvas {} of {total}", c["n"]),
+        };
+        let lead = format!("at phone width {name} is {} px wide", c["width"]);
+        let off: Vec<String> = c["off"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|t| format!("{} (x {} to {} px)", quote(&t["text"]), t["from"], t["to"]))
+            .collect();
+        if !off.is_empty() {
+            out.push(format!("{lead}, and this text runs past its edge: {}{}", off.join(", "), more(off.len(), c["offN"].as_u64().unwrap_or(0))));
+        }
+        let hit: Vec<String> = c["hit"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| format!("{} over {}", quote(&p[1]), quote(&p[0])))
+            .collect();
+        if !hit.is_empty() {
+            out.push(format!("{lead}, and text is drawn over other text: {}{}", hit.join(", "), more(hit.len(), c["hitN"].as_u64().unwrap_or(0))));
+        }
+    }
+    Ok(out)
 }
 
 /// What the figure check's result means for the page. A check that could not
@@ -470,7 +593,7 @@ async fn check_course(browser: &Browser, served: &Arc<Served>) -> Result<(Vec<St
         return figs.filter(f => !shown(f)).map(f => { const e = f.querySelector('a, img'); return (e && (e.href || e.src)) || '?'; });
     })()";
     problems.extend(figure_problems(eval(&page, figures, Duration::from_secs(15)).await));
-    let phone = SetDeviceMetricsOverrideParams::new(390, 844, 2.0, true);
+    let phone = SetDeviceMetricsOverrideParams::new(PHONE.0, PHONE.1, 2.0, true);
     if page.execute(phone).await.is_ok() {
         tokio::time::sleep(Duration::from_millis(500)).await;
         if let Ok(v) = eval(&page, "document.documentElement.scrollWidth - window.innerWidth", Duration::from_secs(5)).await {
@@ -511,6 +634,28 @@ mod tests {
         assert!(odd[1].problem().starts_with("math in quiz question 8 that"));
         assert!(odd[2].problem().starts_with("math on the page that"));
         assert_eq!(odd_math(Ok(Value::Null)).unwrap_err(), "the formula check returned no result");
+    }
+
+    #[test]
+    fn canvas_text_at_phone_width_is_one_note_per_canvas_and_kind() {
+        let found = json!({"canvases": 3, "found": [
+            {"id": "jury", "n": 1, "width": 330, "off": [], "offN": 0, "hit": [["Juror 4", "Juror 5"]], "hitN": 3},
+            {"id": "", "n": 2, "width": 330, "off": [{"text": "Δt = 45000 ticks", "from": 286, "to": 374}], "offN": 1, "hit": [], "hitN": 0},
+        ]});
+        assert_eq!(
+            phone_texts(&found).unwrap(),
+            [
+                "at phone width the canvas #jury is 330 px wide, and text is drawn over other text: \"Juror 5\" over \"Juror 4\", and 2 more",
+                "at phone width canvas 2 of 3 is 330 px wide, and this text runs past its edge: \"Δt = 45000 ticks\" (x 286 to 374 px)",
+            ]
+        );
+        assert!(phone_texts(&json!({"canvases": 2, "found": []})).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_canvas_text_check_that_could_not_run_is_not_the_labs_problem() {
+        assert_eq!(phone_texts(&Value::Null).unwrap_err(), "the canvas text check returned no result");
+        assert_eq!(phone_texts(&json!({"error": "TypeError: x"})).unwrap_err(), "the canvas text check failed: TypeError: x");
     }
 
     #[test]
