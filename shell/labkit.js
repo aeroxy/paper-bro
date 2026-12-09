@@ -101,9 +101,10 @@
   // Text cut to fit `max` pixels in `font`, ending in an ellipsis. It cuts
   // between graphemes (what a reader sees as one character, an emoji with
   // its modifiers included), and finds the cut by halving, so a long label
-  // costs a few measurements, not one per character. A cut that would come
-  // out no narrower leaves the text as it is, and so does a browser without
-  // Intl.Segmenter, rather than risk splitting a character.
+  // costs a few measurements, not one per character. Where not even one
+  // character and the ellipsis fit, nothing is drawn rather than run off the
+  // canvas. A browser without Intl.Segmenter leaves the text whole rather
+  // than risk splitting a character.
   var segmenter = null;
   var fit = function (font, text, max) {
     text = text.trim();
@@ -111,14 +112,13 @@
     if (whole <= max || !(window.Intl && Intl.Segmenter)) return text;
     segmenter = segmenter || new Intl.Segmenter(undefined, { granularity: 'grapheme' });
     var gs = Array.from(segmenter.segment(text), function (g) { return g.segment; }), lo = 1, hi = gs.length - 1;
-    if (gs.length < 2) return text;
     var cut = function (n) { return gs.slice(0, n).join('').replace(/\s+$/, '') + '…'; };
     while (lo < hi) {
       var mid = Math.ceil((lo + hi) / 2);
       if (measure(font, cut(mid)) <= max) lo = mid; else hi = mid - 1;
     }
-    var out = cut(lo);
-    return measure(font, out) < whole ? out : text;
+    var out = gs.length > 1 ? cut(lo) : '';
+    return out && measure(font, out) <= max ? out : '';
   };
 
   // Canvases PB.plot made taller for a wrapped legend: the height each had
