@@ -56,7 +56,7 @@ pre code{background:none;border:0;padding:0;color:inherit}
 .katex-display{overflow-x:auto;overflow-y:hidden;padding:4px 0}
 
 .hero{display:grid;grid-template-columns:1.15fr .85fr;gap:40px;align-items:center;padding:56px 0 40px}
-@media(max-width:900px){.hero{grid-template-columns:1fr;padding-top:36px}}
+@media(max-width:900px){.hero{grid-template-columns:minmax(0,1fr);padding-top:36px}}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 26px}
 .chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border);border-radius:9999px;padding:4px 11px;font-size:11.5px;font-weight:500;color:var(--fg-2);background:var(--surface)}
 .chip.live{border-color:var(--status-300);background:var(--status-soft);color:var(--status-700)}
@@ -97,13 +97,13 @@ section.lesson{padding:44px 0 48px;border-bottom:1px solid var(--border)}
 .card h3{margin-top:0}
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:20px 0}
 .cols3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:20px 0}
-@media(max-width:760px){.cols,.cols3{grid-template-columns:1fr}}
+@media(max-width:760px){.cols,.cols3{grid-template-columns:minmax(0,1fr)}}
 .emo{font-size:26px;line-height:1;margin-bottom:10px}
 .callout{border:1px solid var(--border);border-left:3px solid var(--ink);border-radius:var(--r-md);padding:14px 16px;background:var(--sunken);margin:20px 0;font-size:14.5px;color:var(--fg-2);max-width:740px}
 .callout.deeper{border-left-color:var(--status)}
 .callout strong{color:var(--fg)}
 .callout p{margin:0}
-.steps{counter-reset:s;list-style:none;padding:0!important;margin:16px 0;display:grid;gap:10px;max-width:700px}
+.steps{counter-reset:s;list-style:none;padding:0!important;margin:16px 0;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;max-width:700px}
 /* A step is one run of text with its number beside it. As a flex row, every
    bold word, formula and run of text in it became a column of its own, and
    their widths added up past a phone's screen. */
@@ -129,10 +129,10 @@ section.lesson{padding:44px 0 48px;border-bottom:1px solid var(--border)}
 .lesson-foot .next{font-weight:600;text-decoration:none;font-size:14px}
 [data-done].is-done{background:var(--status-soft);border-color:var(--status-300);color:var(--status-700)}
 
-.quiz{display:grid;gap:14px;margin-top:20px}
+.quiz{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin-top:20px}
 .quiz .q{font-weight:700;font-size:16px;margin:6px 0 12px;letter-spacing:-.01em}
-.quiz .opts{display:grid;gap:6px}
-.quiz .opt{justify-content:flex-start;text-align:left;line-height:1.4;font-weight:500}
+.quiz .opts{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+.quiz .opt{justify-content:flex-start;text-align:left;line-height:1.4;font-weight:500;overflow-wrap:anywhere}
 .quiz .opt.right{background:var(--status-soft);border-color:var(--status-300);color:var(--status-700)}
 .quiz .opt.wrong{background:var(--danger-soft);border-color:#FCA5A5;color:var(--danger-strong)}
 .quiz .fb{display:none;margin-top:10px;font-size:14px;color:var(--fg-2)}
