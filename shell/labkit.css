@@ -52,12 +52,13 @@ svg text{font-family:var(--sans)}
 /* Labs are written for a frame about 700 px wide, and a phone gives them 260
    to 380. There a control row puts its label and value on one line and its
    slider or dropdown under them, a long word may break anywhere so a flex
-   or grid item can shrink (a table keeps its words and is swiped instead),
-   and what is still too wide can be swiped sideways instead of being cut
-   off at the frame's edge. A wider frame keeps all of this as it was. */
+   or grid item can shrink (tables, buttons, tags and values keep their
+   words whole), and what is still too wide can be swiped sideways instead
+   of being cut off at the frame's edge. A wider frame keeps all of this as
+   it was. */
 @media(max-width:480px){
   body{overflow-wrap:anywhere}
-  table{overflow-wrap:break-word}
+  table,.btn,.tag,.stat .v,.srow .val{overflow-wrap:break-word}
   .srow{grid-template-columns:minmax(0,1fr) auto;grid-auto-flow:row dense;row-gap:2px}
   .srow>input[type=range],.srow>select{grid-column:1/-1}
   .srow>select{width:100%}
