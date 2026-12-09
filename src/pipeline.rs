@@ -396,7 +396,9 @@ impl Job {
     }
 
     async fn stage(&self, stage: &str, message: &str) {
-        let _ = db::set_stage(&self.app.pool, &self.id, stage, &self.usage_json()).await;
+        let usage = self.usage_json();
+        log::info!("[{}] stage {stage}: {message} (${:.3} so far)", self.id, usage["cost_usd"].as_f64().unwrap_or(0.0));
+        let _ = db::set_stage(&self.app.pool, &self.id, stage, &usage).await;
         self.app.emit(&self.id, stage, message).await;
     }
 
@@ -545,6 +547,9 @@ impl Job {
                 (false, false) => format!("lesson {list} and the quiz"),
             };
             self.stage("repair", &format!("Fixing {what} (round {round} of 2)")).await;
+            for (i, p) in &problems {
+                log::info!("[{}] repair round {round}, lesson {}: {}", self.id, i + 1, p.join(" || "));
+            }
             self.mend_quiz(&paper_msg, &mut outline, &quiz_findings).await?;
             let fixed: Vec<(usize, Result<Lesson>)> = futures::stream::iter(which.clone())
                 .map(|i| {
