@@ -485,12 +485,15 @@ fn phone_texts(v: &Value) -> Result<Vec<String>, String> {
     }
     let found = v["found"].as_array().ok_or("the canvas text check returned no list")?;
     let total = v["canvases"].as_u64().unwrap_or(0);
-    let quote = |s: &Value| format!("\"{}\"", s.as_str().unwrap_or(""));
+    // The text and ids are the lab's own, and a note is printed to a terminal
+    // (republish) and put in a prompt: control characters are written out.
+    let printable = |s: &str| s.chars().map(|c| if c.is_control() { c.escape_default().to_string() } else { c.to_string() }).collect::<String>();
+    let quote = |s: &Value| format!("\"{}\"", printable(s.as_str().unwrap_or("")));
     let more = |shown: usize, all: u64| if all as usize > shown { format!(", and {} more", all as usize - shown) } else { String::new() };
     let mut out = Vec::new();
     for c in found {
         let name = match c["id"].as_str().filter(|id| !id.is_empty()) {
-            Some(id) => format!("the canvas #{id}"),
+            Some(id) => format!("the canvas #{}", printable(id)),
             None => format!("canvas {} of {total}", c["n"]),
         };
         let lead = format!("at phone width {name} is {} px wide", c["width"]);
@@ -650,6 +653,16 @@ mod tests {
             ]
         );
         assert!(phone_texts(&json!({"canvases": 2, "found": []})).unwrap().is_empty());
+    }
+
+    #[test]
+    fn control_characters_in_a_labs_canvas_text_are_written_out() {
+        let found = json!({"canvases": 1, "found": [
+            {"id": "c\u{1b}]0;x\u{7}", "n": 1, "width": 330, "off": [{"text": "\u{1b}[2Jgain", "from": 300, "to": 360}], "offN": 1, "hit": [], "hitN": 0},
+        ]});
+        let notes = phone_texts(&found).unwrap();
+        assert_eq!(notes, ["at phone width the canvas #c\\u{1b}]0;x\\u{7} is 330 px wide, and this text runs past its edge: \"\\u{1b}[2Jgain\" (x 300 to 360 px)"]);
+        assert!(!notes[0].chars().any(char::is_control));
     }
 
     #[test]
