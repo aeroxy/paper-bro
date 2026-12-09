@@ -27,12 +27,19 @@
       set: function (v) { forget(this); d.set.call(this, v); }
     });
   });
+  // A clear or fill forgets the canvas's text only when it covers nearly all
+  // of the bitmap: a rectangle beside or past the canvas erases none of it.
   ['clearRect', 'fillRect'].forEach(function (name) {
     var paint = CTX[name];
     CTX[name] = function (x, y, w, h) {
       try {
         var c = this.canvas, m = this.getTransform();
-        if (c && c.width && Math.abs(w * m.a) >= c.width * 0.9 && Math.abs(h * m.d) >= c.height * 0.9) forget(c);
+        if (c && c.width) {
+          var x0 = m.a * x + m.e, x1 = x0 + m.a * w, y0 = m.d * y + m.f, y1 = y0 + m.d * h;
+          var wide = Math.min(c.width, Math.max(x0, x1)) - Math.max(0, Math.min(x0, x1));
+          var tall = Math.min(c.height, Math.max(y0, y1)) - Math.max(0, Math.min(y0, y1));
+          if (wide >= c.width * 0.9 && tall >= c.height * 0.9) forget(c);
+        }
       } catch (e) {}
       return paint.apply(this, arguments);
     };
@@ -76,21 +83,26 @@
     all.forEach(function (c, i) {
       var f = drawn.get(c), cw = c.clientWidth;
       if (!f || !cw || !c.getClientRects().length) return;
-      var L = f.list.filter(function (e) { return !e.turned; }), hit = [];
+      // Every overlap is counted, but only the few shown are kept: thousands
+      // of crowded labels would otherwise make millions of pairs.
+      var L = f.list.filter(function (e) { return !e.turned; }), hit = [], hitN = 0;
       var off = L.filter(function (e) { return e.l < -2 || e.r > cw + 2; });
       for (var p = 0; p < L.length; p++) {
         for (var q = p + 1; q < L.length; q++) {
           var A = L[p], B = L[q];
           if (A.s === B.s && Math.abs(A.l - B.l) <= 3 && Math.abs(A.t - B.t) <= 3) continue;
           var ox = Math.min(A.r, B.r) - Math.max(A.l, B.l), oy = Math.min(A.b, B.b) - Math.max(A.t, B.t);
-          if (ox > 3 && oy > 0.4 * Math.min(A.b - A.t, B.b - B.t)) hit.push([A.s, B.s]);
+          if (ox > 3 && oy > 0.4 * Math.min(A.b - A.t, B.b - B.t)) {
+            hitN++;
+            if (hit.length < 4) hit.push([A.s, B.s]);
+          }
         }
       }
-      if (!off.length && !hit.length) return;
+      if (!off.length && !hitN) return;
       found.push({
         id: c.id, n: i + 1, width: Math.round(cw),
         off: off.slice(0, 4).map(function (e) { return { text: e.s, from: Math.round(e.l), to: Math.round(e.r) }; }),
-        offN: off.length, hit: hit.slice(0, 4), hitN: hit.length
+        offN: off.length, hit: hit, hitN: hitN
       });
     });
     return { canvases: all.length, found: found };
