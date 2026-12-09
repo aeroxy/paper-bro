@@ -650,6 +650,10 @@ async fn qa_sample(skip_hang: bool) -> Result<()> {
         } else if !noted.is_empty() {
             wrong.push(format!("lab {} ({name}) got phone notes it shouldn't: {noted}", l.lesson));
         }
+        // A lab that passes has had its text measured; if not, the recorder broke.
+        if l.ok && !l.phone_measured {
+            wrong.push(format!("lab {} ({name}): its canvas text at phone width wasn't measured", l.lesson));
+        }
     }
     let expected: &[(&str, &str)] = if skip_hang {
         &[
