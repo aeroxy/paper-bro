@@ -38,9 +38,11 @@
     CTX[name] = function (x, y, w, h) {
       try {
         var c = this.canvas, fs = this.fillStyle;
+        // Chrome writes a see-through color as rgba(…) or with a "/ alpha".
         var hides = name === 'clearRect' || (this.globalAlpha === 1 && this.globalCompositeOperation === 'source-over' &&
-          (typeof fs !== 'string' || fs.charAt(0) === '#'));
-        if (c && c.width && hides) {
+          (typeof fs !== 'string' || (fs.indexOf('rgba(') !== 0 && fs.indexOf('/') < 0)));
+        // A rectangle whose place or size isn't a finite number draws nothing.
+        if (c && c.width && c.height && hides && isFinite(x) && isFinite(y) && isFinite(w) && isFinite(h)) {
           var back = this.getTransform().inverse();
           var covers = inner.every(function (k) {
             var p = back.transformPoint(new DOMPoint(k[0] * c.width, k[1] * c.height));
