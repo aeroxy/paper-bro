@@ -58,7 +58,7 @@ svg text{font-family:var(--sans)}
    it was. */
 @media(max-width:480px){
   body{overflow-wrap:anywhere}
-  table,.btn,.tag,.stat .v,.srow .val{overflow-wrap:break-word}
+  table,button,.btn,.tag,.stat,.srow .val{overflow-wrap:break-word}
   .srow{grid-template-columns:minmax(0,1fr) auto;grid-auto-flow:row dense;row-gap:2px}
   .srow>input[type=range],.srow>select{grid-column:1/-1}
   .srow>select{width:100%}
