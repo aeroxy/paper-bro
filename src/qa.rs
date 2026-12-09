@@ -498,18 +498,20 @@ fn phone_texts(v: &Value) -> Result<Vec<String>, String> {
     let printable = |s: &str| s.chars().map(|c| if c.is_control() { c.escape_default().to_string() } else { c.to_string() }).collect::<String>();
     let quote = |s: &Value| format!("\"{}\"", printable(s.as_str().unwrap_or("")));
     let more = |shown: usize, all: u64| if all as usize > shown { format!(", and {} more", all as usize - shown) } else { String::new() };
+    // Numbers are read as numbers, so nothing else in their place is printed.
+    let int = |v: &Value| v.as_i64().unwrap_or(0);
     let mut out = Vec::new();
     for c in found {
         let name = match c["id"].as_str().filter(|id| !id.is_empty()) {
             Some(id) => format!("the canvas #{}", printable(id)),
-            None => format!("canvas {} of {total}", c["n"]),
+            None => format!("canvas {} of {total}", int(&c["n"])),
         };
-        let lead = format!("at phone width {name} is {} px wide", c["width"]);
+        let lead = format!("at phone width {name} is {} px wide", int(&c["width"]));
         let off: Vec<String> = c["off"]
             .as_array()
             .into_iter()
             .flatten()
-            .map(|t| format!("{} (x {} to {} px)", quote(&t["text"]), t["from"], t["to"]))
+            .map(|t| format!("{} (x {} to {} px)", quote(&t["text"]), int(&t["from"]), int(&t["to"])))
             .collect();
         if !off.is_empty() {
             out.push(format!("{lead}, and this text runs past its edge: {}{}", off.join(", "), more(off.len(), c["offN"].as_u64().unwrap_or(0))));
@@ -671,6 +673,11 @@ mod tests {
         let notes = phone_texts(&found).unwrap();
         assert_eq!(notes, ["at phone width the canvas #c\\u{1b}]0;x\\u{7} is 330 px wide, and this text runs past its edge: \"\\u{1b}[2Jgain\" (x 300 to 360 px)"]);
         assert!(!notes[0].chars().any(char::is_control));
+        // The lab can send the message itself, with text where the numbers go.
+        let spoofed = json!({"canvases": 1, "found": [
+            {"id": "", "n": "\u{9b}2J", "width": "\u{9d}0;x", "off": [{"text": "a", "from": "\u{9b}H", "to": -4}], "offN": 1, "hit": [], "hitN": 0},
+        ]});
+        assert_eq!(phone_texts(&spoofed).unwrap(), ["at phone width canvas 0 of 1 is 0 px wide, and this text runs past its edge: \"a\" (x 0 to -4 px)"]);
     }
 
     #[test]
