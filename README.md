@@ -172,8 +172,10 @@ an AppArmor profile. Never run it with `--no-sandbox`.
   their lessons' prose kept and nothing reviewed again; a problem on the page,
   a lab that hangs among them, still stops it before any model call. A rewrite
   replaces a lab only if QA passes it with fewer notes than the lab had, and
-  finds no problem on the page with it. A dry run saves nothing; with
-  `PUBLISH=1` the rewritten lessons are stored with the page.
+  finds no problem on the page with it. A model error every lab would meet
+  (no credit, a rejected request, an endpoint down through every retry) stops
+  it with nothing published. A dry run saves nothing; with `PUBLISH=1` the
+  rewritten lessons are stored with the page.
 - **Telegram:** with `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` set, a
   publishing server posts each new course to the channel once; a rebuild or
   a republish doesn't post it again. A failed post is noted with the course's

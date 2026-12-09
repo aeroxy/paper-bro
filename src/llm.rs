@@ -108,6 +108,11 @@ pub enum LlmError {
     /// same request would most likely end the same way, so it is not asked
     /// again here, and its tokens were billed all the same, like `Cut`'s.
     Refused(String, Usage),
+    /// Every attempt failed on the way (no connection, rate limits, server
+    /// errors, a broken stream): the endpoint is down or overloaded, and a
+    /// call made now would most likely fail too. It wraps the last attempt's
+    /// error, so the message reads as it did before.
+    Unavailable(String),
 }
 impl std::fmt::Display for LlmError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -116,6 +121,7 @@ impl std::fmt::Display for LlmError {
             Self::Rejected(m) => write!(f, "model API rejected the request: {m}"),
             Self::Cut(_) => write!(f, "the answer hit the output limit (asked for at most {MAX_OUTPUT_TOKENS} tokens)"),
             Self::Refused(why, _) => write!(f, "the model API declined to answer: {why}"),
+            Self::Unavailable(m) => write!(f, "{m}"),
         }
     }
 }
@@ -234,7 +240,7 @@ impl Llm {
             log::warn!("{name} attempt {} failed: {last_err:#}; retrying in {wait:?}", attempt + 1);
             tokio::time::sleep(wait).await;
         }
-        Err(last_err.context(format!("{name} failed {ATTEMPTS} times")))
+        Err(last_err.context(LlmError::Unavailable(format!("{name} failed {ATTEMPTS} times"))))
     }
 
     /// A strict-JSON call, parsed.

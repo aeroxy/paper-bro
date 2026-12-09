@@ -364,8 +364,8 @@ async fn republish(id: &str, fix: bool) -> Result<()> {
 /// their lessons' prose kept, in up to two rounds. A rewrite replaces a lab
 /// only when QA passes it with fewer phone notes than the lab it replaces,
 /// and the page with it; otherwise the lab stays as it was. Returns the
-/// lessons and which changed. `paper` is the paper when republish has read
-/// it already, from arXiv's HTML rendering.
+/// lessons and which changed. `paper` is arXiv's HTML rendering of the
+/// paper, as republish read it; without one, the e-print is read.
 async fn fix_flagged(
     app: &Arc<app::App>,
     c: &course::Course<'_>,
@@ -384,7 +384,7 @@ async fn fix_flagged(
     let paper = match paper {
         Some(p) => p,
         None => {
-            read = pipeline::read_paper(app, c.meta).await?;
+            read = pipeline::read_source(app, c.meta).await?;
             &read
         }
     };
@@ -414,17 +414,23 @@ async fn fix_flagged(
         if tried.is_empty() {
             continue;
         }
-        let trial = course::Course { lessons: &candidate, ..*c };
-        let checked = qa::run(qa::Input {
-            course_html: course::assemble(&trial, qa::ORIGIN),
-            lab_pages: tried.iter().map(|&i| (i + 1, course::lab_page(&trial, qa::ORIGIN, i))).collect(),
-            figure_prefix: Some(format!("https://arxiv.org/html/{}", c.meta.id)),
-            chrome: &app.cfg.chrome,
-            screenshots: false,
-        })
-        .await?;
+        let mut checked = check_rewrites(app, c, &candidate, &tried).await?;
         // The page passed before this round, so a problem on it now comes from
-        // a rewrite (QA lists a lab's request to an outside URL there): keep none.
+        // a rewrite. Every lab runs on the page too, so one that fails its own
+        // check can put its errors there: put those back and check the rest
+        // again, once, rather than lose them all to it.
+        let back = put_back(&checked, &tried);
+        if !back.is_empty() {
+            for &i in &back {
+                candidate[i] = lessons[i].clone();
+                let why = checked.lab(i + 1).map_or_else(|| "QA didn't report on it".to_string(), |r| found(r).join("; "));
+                println!("lab {}: rewrite not kept: {why}", i + 1);
+            }
+            tried.retain(|i| !back.contains(i));
+            checked = check_rewrites(app, c, &candidate, &tried).await?;
+        }
+        // Still a problem (QA lists a lab's request to an outside URL there
+        // too, whichever page made it): keep none.
         if !checked.page_problems.is_empty() {
             println!("round {round}: no rewrite kept, the page has problems with them: {}", checked.page_problems.join("; "));
             continue;
@@ -446,6 +452,28 @@ async fn fix_flagged(
     Ok((lessons, changed.into_iter().collect()))
 }
 
+/// QA of the course with `lessons` in place, the labs in `tried` also on
+/// pages of their own.
+async fn check_rewrites(app: &app::App, c: &course::Course<'_>, lessons: &[course::Lesson], tried: &[usize]) -> Result<qa::Report> {
+    let trial = course::Course { lessons, ..*c };
+    qa::run(qa::Input {
+        course_html: course::assemble(&trial, qa::ORIGIN),
+        lab_pages: tried.iter().map(|&i| (i + 1, course::lab_page(&trial, qa::ORIGIN, i))).collect(),
+        figure_prefix: Some(format!("https://arxiv.org/html/{}", c.meta.id)),
+        chrome: &app.cfg.chrome,
+        screenshots: false,
+    })
+    .await
+}
+
+/// Which of the rewrites in `tried` to put back before the page is checked
+/// again: when it has problems, the ones that failed their own check, unless
+/// that is all of them (then there is nothing left to check).
+fn put_back(checked: &qa::Report, tried: &[usize]) -> Vec<usize> {
+    let failed: Vec<usize> = tried.iter().copied().filter(|&i| checked.lab(i + 1).is_none_or(|r| !r.ok)).collect();
+    if checked.page_problems.is_empty() || failed.len() == tried.len() { Vec::new() } else { failed }
+}
+
 /// How far a lab QA checked is from fitting a phone: one that fails is
 /// further than any number of notes.
 fn score(r: &qa::LabReport) -> usize {
@@ -457,11 +485,14 @@ fn found(r: &qa::LabReport) -> Vec<String> {
     r.problems.iter().chain(&r.phone).cloned().collect()
 }
 
-/// An error that would fail every lab alike and won't mend by asking again:
-/// the API is out of credit, or rejects the request outright (a bad key, a
-/// request too large).
+/// An error that would fail every lab alike and won't mend by asking again
+/// at once: the API is out of credit, rejects the request outright (a bad
+/// key, a request too large), or failed every one of the client's attempts.
 fn fatal(e: &anyhow::Error) -> bool {
-    matches!(e.downcast_ref::<llm::LlmError>(), Some(llm::LlmError::Budget(_) | llm::LlmError::Rejected(_)))
+    matches!(
+        e.downcast_ref::<llm::LlmError>(),
+        Some(llm::LlmError::Budget(_) | llm::LlmError::Rejected(_) | llm::LlmError::Unavailable(_))
+    )
 }
 
 /// Whether a rewrite QA checked as `r` beats the lab it would replace, which
@@ -735,11 +766,33 @@ mod tests {
     }
 
     #[test]
+    fn a_rewrite_that_fails_is_put_back_so_the_page_is_checked_without_it() {
+        let lab = |lesson, ok| qa::LabReport { lesson, ok, ..Default::default() };
+        let mut r = qa::Report { page_problems: vec!["uncaught: Error: boom".into()], labs: vec![lab(2, true), lab(5, false)], ..Default::default() };
+        assert_eq!(put_back(&r, &[1, 4]), [4]);
+        // A lab QA has no report on is no better than one that failed.
+        assert_eq!(put_back(&r, &[1, 4, 7]), [4, 7]);
+        // All of them failed: nothing would be left to check.
+        assert!(put_back(&r, &[4]).is_empty());
+        // None failed, so none of them is the one to blame.
+        r.labs[1].ok = true;
+        assert!(put_back(&r, &[1, 4]).is_empty());
+        // The page is fine, so the failing one is judged like the rest.
+        r.labs[1].ok = false;
+        r.page_problems.clear();
+        assert!(put_back(&r, &[1, 4]).is_empty());
+    }
+
+    #[test]
     fn only_an_error_every_lab_would_meet_stops_a_fix() {
         assert!(fatal(&llm::LlmError::Budget("out of credit".into()).into()));
         assert!(fatal(&anyhow::Error::from(llm::LlmError::Rejected("HTTP 401: bad key".into())).context("lesson 3")));
-        assert!(!fatal(&anyhow::anyhow!("api HTTP 429: slow down").context("api failed 4 times")));
+        // Out of attempts, as Llm::chat gives up: the message is the one it always was.
+        let down = anyhow::anyhow!("api HTTP 429: slow down").context(llm::LlmError::Unavailable("api failed 6 times".into()));
+        assert_eq!(format!("{down:#}"), "api failed 6 times: api HTTP 429: slow down");
+        assert!(fatal(&down.context("lesson 3")));
         assert!(!fatal(&llm::LlmError::Refused("blocked".into(), Default::default()).into()));
+        assert!(!fatal(&llm::LlmError::Cut(Default::default()).into()));
         assert!(!fatal(&anyhow::anyhow!("the lab uses `fetch(`, which labs may not use")));
     }
 }

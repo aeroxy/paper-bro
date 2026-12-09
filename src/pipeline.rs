@@ -189,10 +189,16 @@ async fn read_off_thread<T: Send + 'static>(limit: Duration, work: impl FnOnce()
 pub async fn read_paper(app: &App, meta: &Meta) -> Result<Paper> {
     match app.arxiv.html(&meta.id, meta.version).await? {
         Some((url, html)) => ingest::from_latexml(&url, &html),
-        None => match app.arxiv.eprint(&meta.id, meta.version).await? {
-            Some(bytes) => read_eprint(bytes, app.cfg.pdf).await,
-            None => Err(Unsupported("arXiv has no readable version of this paper".into()).into()),
-        },
+        None => read_source(app, meta).await,
+    }
+}
+
+/// The paper from its e-print alone, for a caller that has found already
+/// that arXiv has no HTML rendering of it.
+pub async fn read_source(app: &App, meta: &Meta) -> Result<Paper> {
+    match app.arxiv.eprint(&meta.id, meta.version).await? {
+        Some(bytes) => read_eprint(bytes, app.cfg.pdf).await,
+        None => Err(Unsupported("arXiv has no readable version of this paper".into()).into()),
     }
 }
 
