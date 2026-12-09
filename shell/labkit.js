@@ -99,6 +99,9 @@
     return cs.join('').replace(/\s+$/, '') + '…';
   };
 
+  // Every PB.bindSliders update, run again when the frame changes width.
+  var redraws = [];
+
   var PB = {
     color: {
       ink: '#0B0B0B', action: '#D85A30', status: '#2E6BE6', muted: '#A1A1AA', grid: '#E4E4E7',
@@ -130,6 +133,7 @@
       };
       inputs.forEach(function (i) { i.addEventListener('input', run); i.addEventListener('change', run); });
       run();
+      redraws.push(run);
       return run;
     },
 
@@ -450,7 +454,23 @@
   addEventListener('DOMContentLoaded', function () {
     var root = document.getElementById('lab-root');
     var send = function () { post({ type: 'height', h: Math.ceil(root.getBoundingClientRect().height) + 4 }); };
-    new ResizeObserver(send).observe(root);
+    // A canvas keeps the width it was drawn at (hiDPI) and is stretched when
+    // the frame changes width: a phone turned on its side, a window resized.
+    // So once the width settles, every PB.bindSliders update runs again and
+    // redraws at the new width. A lab that draws only from its own handlers
+    // stays stretched, as before.
+    var width = root.clientWidth, pending = 0;
+    new ResizeObserver(function () {
+      send();
+      if (root.clientWidth === width) return;
+      width = root.clientWidth;
+      clearTimeout(pending);
+      pending = setTimeout(function () {
+        redraws.forEach(function (run) {
+          try { run(); } catch (e) { report(e && e.message ? e.message : e); }
+        });
+      }, 150);
+    }).observe(root);
     send();
     narrate(root);
   });
