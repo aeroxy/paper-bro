@@ -358,9 +358,6 @@ async fn republish(id: &str, fix: bool) -> Result<()> {
 /// and the page with it; otherwise the lab stays as it was. Returns the
 /// lessons and which changed.
 async fn fix_flagged(app: &Arc<app::App>, c: &course::Course<'_>, report: &qa::Report) -> Result<(Vec<course::Lesson>, Vec<usize>)> {
-    // How far a lab is from fitting: one that fails is further than any number of notes.
-    let score = |r: &qa::LabReport| if r.ok { r.phone.len() } else { usize::MAX };
-    let found = |r: &qa::LabReport| r.problems.iter().chain(&r.phone).cloned().collect::<Vec<_>>();
     // Each flagged lab's best version so far: how far it is, and what QA found in it.
     let mut best: BTreeMap<usize, (usize, Vec<String>)> =
         report.labs.iter().filter(|r| score(r) > 0).map(|r| (r.lesson - 1, (score(r), found(r)))).collect();
@@ -410,18 +407,43 @@ async fn fix_flagged(app: &Arc<app::App>, c: &course::Course<'_>, report: &qa::R
         }
         for i in tried {
             let Some(r) = checked.lab(i + 1) else { continue };
-            if score(r) < best[&i].0 {
-                lessons[i] = candidate[i].clone();
-                changed.insert(i);
-                best.insert(i, (score(r), found(r)));
-                println!("lab {}: rewrite kept, {} phone note(s) left", i + 1, r.phone.len());
-            } else {
-                println!("lab {}: rewrite not kept: {}", i + 1, found(r).join("; "));
+            match beats(r, best[&i].0) {
+                Ok(()) => {
+                    lessons[i] = candidate[i].clone();
+                    changed.insert(i);
+                    best.insert(i, (score(r), found(r)));
+                    println!("lab {}: rewrite kept, {} phone note(s) left", i + 1, r.phone.len());
+                }
+                Err(why) => println!("lab {}: rewrite not kept: {why}", i + 1),
             }
         }
     }
     println!("model spend: ${spent:.2} at the pipeline's prices");
     Ok((lessons, changed.into_iter().collect()))
+}
+
+/// How far a lab QA checked is from fitting a phone: one that fails is
+/// further than any number of notes.
+fn score(r: &qa::LabReport) -> usize {
+    if r.ok { r.phone.len() } else { usize::MAX }
+}
+
+/// What QA found in a lab: its problems, then its phone notes.
+fn found(r: &qa::LabReport) -> Vec<String> {
+    r.problems.iter().chain(&r.phone).cloned().collect()
+}
+
+/// Whether a rewrite QA checked as `r` beats the lab it would replace, which
+/// is `best` from fitting: only one measured nearer does. The error says why not.
+fn beats(r: &qa::LabReport, best: usize) -> Result<(), String> {
+    if score(r) >= best {
+        Err(found(r).join("; "))
+    } else if !r.phone_measured {
+        // No notes from a check that didn't finish are not fewer notes.
+        Err("its canvas text at phone width couldn't be measured".into())
+    } else {
+        Ok(())
+    }
 }
 
 /// Lessons (from 0) as the numbers a reader sees: "2, 5".
@@ -648,4 +670,32 @@ async fn qa_sample(skip_hang: bool) -> Result<()> {
     }
     println!("every sample lab got the right verdict");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn checked(ok: bool, phone: &[&str], measured: bool) -> qa::LabReport {
+        qa::LabReport {
+            lesson: 1,
+            ok,
+            problems: if ok { Vec::new() } else { vec!["the lab threw an error while starting".into()] },
+            phone: phone.iter().map(|s| s.to_string()).collect(),
+            phone_measured: measured,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_rewrite_replaces_a_lab_only_when_qa_measures_it_nearer_to_fitting() {
+        // The lab it would replace has two phone notes.
+        assert!(beats(&checked(true, &["one"], true), 2).is_ok());
+        assert!(beats(&checked(true, &[], true), 2).is_ok());
+        assert_eq!(beats(&checked(true, &["one", "two"], true), 2).unwrap_err(), "one; two");
+        assert_eq!(beats(&checked(false, &[], false), 2).unwrap_err(), "the lab threw an error while starting");
+        assert_eq!(beats(&checked(true, &[], false), 2).unwrap_err(), "its canvas text at phone width couldn't be measured");
+        // One that passes, notes and all, beats one that fails.
+        assert!(beats(&checked(true, &["one", "two", "three"], true), usize::MAX).is_ok());
+    }
 }
