@@ -237,6 +237,10 @@ impl Llm {
                     }
                 }
             };
+            // After the last attempt there is nothing to wait for.
+            if attempt + 1 == ATTEMPTS {
+                break;
+            }
             log::warn!("{name} attempt {} failed: {last_err:#}; retrying in {wait:?}", attempt + 1);
             tokio::time::sleep(wait).await;
         }
