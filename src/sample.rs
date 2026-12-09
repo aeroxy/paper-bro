@@ -1,4 +1,4 @@
-//! A hand-written course with seven good labs and seven broken ones, for
+//! A hand-written course with eight good labs and eight broken ones, for
 //! `paper-bro qa-sample`: proof that browser QA catches each failure kind
 //! without spending anything on the model.
 
@@ -14,7 +14,12 @@ pub const GOOD: &[&str] = &[
     "probes its sandbox",
     "works",
     "resizes with its controls",
+    "lays out its text for a wide canvas",
 ];
+
+/// The sample labs whose canvas text QA must note at phone width; every
+/// other one must have no such note.
+pub const PHONE: &[&str] = &["lays out its text for a wide canvas"];
 
 pub fn course() -> (Meta, Outline, Vec<Lesson>) {
     let meta = Meta {
@@ -27,7 +32,7 @@ pub fn course() -> (Meta, Outline, Vec<Lesson>) {
         license: Some("http://creativecommons.org/licenses/by/4.0/".into()),
         published: None,
     };
-    let labs: [(&str, &str, &str); 14] = [
+    let labs: [(&str, &str, &str); 16] = [
         (
             "redraws every frame",
             r#"<div class="srow"><label for="k">Speed</label><input type="range" id="k" min="1" max="10" value="3"></div><canvas id="c"></canvas>"#,
@@ -97,6 +102,29 @@ c.style.height = '0px';"#,
             r#"<div class="srow"><label for="a">Rows</label><input type="range" id="a" min="1" max="8" step="1" value="4"></div><div class="srow"><label for="b">Zoom</label><input type="range" id="b" min="1" max="4" step="1" value="2"></div><canvas id="c"></canvas>"#,
             r#"PB.bindSliders(v => { const c = $('#c'), ctx = hiDPI(c, c.clientWidth, 260 - v.a * 15 - v.b * 10); ctx.fillStyle = '#2E6BE6'; ctx.fillRect(10, 10, 40 * v.b, 20); });"#,
         ),
+        (
+            // Fine on a computer. At phone width the last two labels start
+            // past the canvas's edge, the two captions run into each other,
+            // and the title, past the edge by less than half, is squeezed to
+            // fit by the kit, so QA must not note it.
+            "lays out its text for a wide canvas",
+            r#"<div class="srow"><label for="k">Height</label><input type="range" id="k" min="1" max="5" step="1" value="2"></div><canvas id="c"></canvas>"#,
+            r#"const c = $('#c');
+PB.bindSliders(v => {
+  const ctx = hiDPI(c), w = c.clientWidth; ctx.clearRect(0, 0, w, 260);
+  ctx.font = '12px Inter, sans-serif'; ctx.fillStyle = '#0B0B0B';
+  ['Encoder', 'Decoder', 'Attention', 'Output'].forEach((s, i) => { ctx.fillText(s, 20 + i * 170, 50); ctx.fillRect(20 + i * 170, 60, 12, 12 * v.k); });
+  ctx.fillText('the caption on the left side', w * 0.1, 200); ctx.fillText('the caption on the right', w * 0.45, 200);
+  ctx.font = '600 13px Inter, sans-serif'; ctx.fillText('A squeezed title, a little too long', w - 150, 20);
+});"#,
+        ),
+        (
+            "throws on a narrow screen",
+            r#"<div class="srow"><label for="k">Size</label><input type="range" id="k" min="1" max="5" step="1" value="2"></div><canvas id="c"></canvas>"#,
+            r#"const c = $('#c');
+if (c.clientWidth < 500) throw new Error('this lab needs a wide screen');
+PB.bindSliders(v => { const ctx = hiDPI(c); ctx.fillStyle = '#2E6BE6'; ctx.fillRect(10, 10, 40 * v.k, 20); });"#,
+        ),
         ("throws", r#"<div id="out"></div>"#, r#"$('#missing').textContent = 'x';"#),
         (
             "blank canvas",
@@ -142,7 +170,7 @@ c.style.height = '0px';"#,
         tagline: "A sample,\\nfor testing.".into(),
         lede: "This checks that QA catches broken labs.".into(),
         minutes: 15,
-        chips: vec!["🧪 14 labs".into()],
+        chips: vec!["🧪 16 labs".into()],
         lessons: lessons_plan,
         quiz: (0..4)
             .map(|i| QuizItem {
@@ -169,5 +197,8 @@ mod tests {
             assert!(names.contains(good), "{good} is not a sample lab: {names:?}");
         }
         assert!(names.len() > GOOD.len(), "the sample needs broken labs too");
+        for lab in PHONE {
+            assert!(GOOD.contains(lab), "{lab} must pass, with notes, to show the notes don't fail a lab");
+        }
     }
 }

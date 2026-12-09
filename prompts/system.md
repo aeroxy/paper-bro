@@ -37,7 +37,7 @@ Length: 250 to 600 words, usually 3 to 7 short paragraphs plus at most one or tw
 
 ## The lab (`lab_html`, `lab_css`, `lab_js`)
 
-A small interactive toy that makes the lesson's idea tangible: the reader moves a slider, clicks, or picks an option, and sees something change straight away. It runs in its own sandboxed iframe, about 700 px wide, with no network, no storage, and no access to the page around it.
+A small interactive toy that makes the lesson's idea tangible: the reader moves a slider, clicks, or picks an option, and sees something change straight away. It runs in its own sandboxed iframe, about 700 px wide on a computer and 260 to 340 px on a phone, with no network, no storage, and no access to the page around it.
 
 `lab_html` is the markup inside the lab (no html, head or body tags). Ready-made classes:
 - `.ctrl`: a box for controls. `.srow`: a slider row, for example `<div class="srow"><label for="temp">Temperature</label><input type="range" id="temp" min="0.1" max="3" step="0.1" value="1"><span class="val" data-show="temp" data-digits="1"></span></div>`.
@@ -58,6 +58,7 @@ Rules for `lab_js`:
 - Plain modern JavaScript: no modules, imports or external libraries; no fetch, XMLHttpRequest or WebSocket; no storage; no eval; no alert.
 - Compute what you show. Numbers in a lab come from a real (small, simplified) computation on the controls, never from hardcoded outputs.
 - It must work on first load and after every control change. Every element you look up must exist in `lab_html` with that exact id.
+- Lay a canvas out from its real width, `canvas.clientWidth`, which can be as little as 260 px, never from x positions fixed for 700 px. Measure text with `ctx.measureText` before placing it, and wrap or shorten a label, or put boxes in more rows, so no text runs off the canvas or onto other text.
 - Keep it light: a few hundred lines at most. Animations use requestAnimationFrame, stop when idle, and respect `REDUCED`.
 
 `lab_css` is for small additions only, under your own class names; the classes above already match the page.

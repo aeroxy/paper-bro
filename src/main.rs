@@ -293,6 +293,13 @@ async fn republish(id: &str) -> Result<()> {
     for p in &report.page_problems {
         println!("page: {p}");
     }
+    // Canvas text that doesn't fit at phone width doesn't stop a republish:
+    // the labs are the ones already live.
+    for l in &report.labs {
+        for p in &l.phone {
+            println!("note: lab {}: {p}", l.lesson);
+        }
+    }
     if !failing.is_empty() || !report.page_problems.is_empty() {
         bail!("browser QA found problems; nothing was published");
     }
@@ -484,7 +491,7 @@ async fn qa_sample(skip_hang: bool) -> Result<()> {
     println!("QA took {:.1}s", started.elapsed().as_secs_f64());
     println!("page: {:?}", report.page_problems);
     for l in &report.labs {
-        println!("lab {} ok={} problems={:?}", l.lesson, l.ok, l.problems);
+        println!("lab {} ok={} problems={:?} phone={:?}", l.lesson, l.ok, l.problems, l.phone);
     }
     // The sample is only worth running if QA gives each lab the right verdict.
     let mut wrong: Vec<String> = report
@@ -496,6 +503,24 @@ async fn qa_sample(skip_hang: bool) -> Result<()> {
             (l.ok != should_pass).then(|| format!("lab {} ({name}) should {} but {}", l.lesson, if should_pass { "pass" } else { "fail" }, if l.ok { "passed" } else { "failed" }))
         })
         .collect();
+    // Canvas text at phone width: noted only where the sample lays it out for
+    // a wide canvas, and there both kinds, but not the text the kit squeezed.
+    for l in &report.labs {
+        let name = &outline.lessons[l.lesson - 1].nav_title;
+        let noted = l.phone.join(" | ");
+        if sample::PHONE.contains(&name.as_str()) {
+            for (what, expected) in [("text off the canvas", "runs past its edge: \"Attention\""), ("text over other text", "drawn over other text")] {
+                if !noted.contains(expected) {
+                    wrong.push(format!("lab {} ({name}): {what} at phone width was not noted", l.lesson));
+                }
+            }
+            if noted.contains("squeezed") {
+                wrong.push(format!("lab {} ({name}): the kit didn't squeeze a title that keeps half its width", l.lesson));
+            }
+        } else if !noted.is_empty() {
+            wrong.push(format!("lab {} ({name}) got phone notes it shouldn't: {noted}", l.lesson));
+        }
+    }
     let expected: &[(&str, &str)] = if skip_hang {
         &[
             ("the broken figure", "figure image didn't load"),

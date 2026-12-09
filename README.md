@@ -165,7 +165,9 @@ an AppArmor profile. Never run it with `--no-sandbox`.
   runs browser QA on it, and updates the page in place. It makes no model
   calls and needs no `LLM_*` settings. It refuses if QA finds a problem, if a
   figure differs from the one published, or if the page is over the size
-  limit. Without `PUBLISH=1` it only writes the page to `tmp/`.
+  limit. Canvas text that runs off a lab's canvas or onto other text at phone
+  width is printed as a note and doesn't stop it. Without `PUBLISH=1` it only
+  writes the page to `tmp/`.
 - **Telegram:** with `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` set, a
   publishing server posts each new course to the channel once; a rebuild or
   a republish doesn't post it again. A failed post is noted with the course's

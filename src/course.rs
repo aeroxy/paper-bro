@@ -424,7 +424,7 @@ fn data(c: &Course, origin: &str, only: Option<usize>) -> String {
             .map(|q| json!({"question": q.question, "options": q.options, "answer": q.answer, "explanation": q.explanation}))
             .collect()
     };
-    embed_json(&json!({
+    let mut d = json!({
         "id": c.meta.id,
         "labs": labs,
         "quiz": quiz,
@@ -435,7 +435,13 @@ fn data(c: &Course, origin: &str, only: Option<usize>) -> String {
         ),
         "labCss": include_str!("../shell/labkit.css"),
         "labJs": include_str!("../shell/labkit.js"),
-    }))
+    });
+    // Only the pages browser QA loads note where canvas text lands; a
+    // published page doesn't carry the recorder at all.
+    if origin == crate::qa::ORIGIN {
+        d["labQa"] = json!(include_str!("../shell/labqa.js"));
+    }
+    embed_json(&d)
 }
 
 fn scripts(c: &Course, origin: &str, only: Option<usize>) -> String {
@@ -752,11 +758,12 @@ pub fn assemble(c: &Course, origin: &str) -> String {
 }
 
 /// A page holding one lesson's lab alone, so QA can blame errors and hangs on
-/// the right lab.
+/// the right lab. Below 640 px its margins are the course page's (`.wrap`),
+/// so at phone width the lab gets the width a reader's phone gives it.
 pub fn lab_page(c: &Course, origin: &str, i: usize) -> String {
     let mut h = head(c, origin, "lab");
     h.push_str(&format!(
-        r#"<body style="padding:24px;max-width:820px"><div class="content">{}</div>"#,
+        r#"<body><style>body{{padding:24px;max-width:820px}}@media(max-width:639px){{body{{padding:24px 16px}}}}</style><div class="content">{}</div>"#,
         lab_card(c, i)
     ));
     h.push_str(&scripts(c, origin, Some(i)));
@@ -805,6 +812,17 @@ mod tests {
         assert!(html.contains(r#"<a class="brand" href="https://example.test/paper-bro/">"#), "brand link missing");
         // The quiz footer's own "Back to top" is the link that scrolls up.
         assert!(html.contains(r##"<a class="next" href="#top">Back to top ↑</a>"##));
+    }
+
+    #[test]
+    fn only_the_pages_qa_loads_carry_the_canvas_text_recorder() {
+        let (meta, outline, lessons) = crate::sample::course();
+        let c = Course { meta: &meta, outline: &outline, lessons: &lessons, figures: &[], model: "m", built: "today" };
+        let qa_data: Value = serde_json::from_str(&data(&c, crate::qa::ORIGIN, Some(0))).unwrap();
+        assert_eq!(qa_data["labQa"].as_str(), Some(include_str!("../shell/labqa.js")));
+        let published: Value = serde_json::from_str(&data(&c, "https://example.test", None)).unwrap();
+        assert!(published.get("labQa").is_none());
+        assert!(!assemble(&c, "https://example.test").contains("paper-bro QA only"));
     }
 
     #[test]
