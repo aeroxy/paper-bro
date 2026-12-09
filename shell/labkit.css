@@ -28,7 +28,7 @@ h3,h4{margin:0 0 6px;font-size:15px}
 .btn:disabled{opacity:.5;cursor:default}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
 .grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
-@media(max-width:620px){.grid2{grid-template-columns:1fr}}
+@media(max-width:620px){.grid2{grid-template-columns:minmax(0,1fr)}}
 input[type=range]{accent-color:var(--action);width:100%;cursor:pointer}
 .srow{display:grid;grid-template-columns:minmax(90px,140px) 1fr 56px;align-items:center;gap:10px;font-size:13px;color:var(--fg-2);padding:3px 0}
 .srow .val{font-family:var(--mono);font-variant-numeric:tabular-nums;text-align:right;color:var(--fg);font-size:12.5px}
