@@ -90,6 +90,14 @@
     cv.setAttribute('data-pb-named', '');
   };
   var list = function (xs) { return xs.filter(function (x) { return x !== '' && x != null; }).join(', '); };
+  // Text cut to fit `max` pixels in the context's font, ending in an ellipsis.
+  // It cuts whole characters, so an emoji is never split.
+  var fit = function (ctx, text, max) {
+    if (ctx.measureText(text).width <= max) return text;
+    var cs = Array.from(text);
+    while (cs.length > 1 && ctx.measureText(cs.join('') + '…').width > max) cs.pop();
+    return cs.join('').replace(/\s+$/, '') + '…';
+  };
 
   var PB = {
     color: {
@@ -146,7 +154,23 @@
       var y0 = ay.min != null ? ay.min : Math.min(0, Math.min.apply(null, ys)), y1 = ay.max != null ? ay.max : Math.max.apply(null, ys);
       if (x1 === x0) { x0 -= 1; x1 += 1; } if (y1 === y0) { y0 -= 1; y1 += 1; }
       if (ay.max == null) y1 += (y1 - y0) * 0.08;
-      var L = 46, R = 14, T = 14, B = ax.label ? 40 : 28;
+      var L = 46, R = 14, B = ax.label ? 40 : 28;
+      // The legend runs along the top of the plot. On a narrow canvas (a
+      // phone) it wraps onto more rows, and each extra row moves the plot
+      // down, so its last row sits where a single row always has. A label
+      // too long for a row of its own is cut short with an ellipsis; the
+      // chart's name below still carries all of it.
+      var named = series.filter(function (s) { return s.label; });
+      ctx.font = '11.5px Inter, sans-serif';
+      var keys = [], kx = L + 10, row = 0;
+      named.forEach(function (s) {
+        var text = fit(ctx, String(s.label), W - R - (L + 10) - 14), w = 14 + ctx.measureText(text).width;
+        if (kx > L + 10 && kx + w > W - R) { row++; kx = L + 10; }
+        keys.push({ s: s, text: text, x: kx, row: row });
+        kx += w + 12;
+      });
+      // At least 40 px of plot stays below the legend.
+      var T = 14 + Math.min(row * 16, Math.max(0, H - B - 54));
       var X = function (v) { return L + (v - x0) / (x1 - x0) * (W - L - R); };
       var Y = function (v) { return H - B - (v - y0) / (y1 - y0) * (H - T - B); };
       ctx.clearRect(0, 0, W, H);
@@ -175,14 +199,12 @@
           ctx.stroke();
         }
       });
-      var named = series.filter(function (s) { return s.label; });
-      if (named.length) {
+      if (keys.length) {
         ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = '11.5px Inter, sans-serif';
-        var lx = L + 10;
-        named.forEach(function (s) {
-          var c = s.color || PB.color.series[series.indexOf(s) % PB.color.series.length];
-          ctx.fillStyle = c; ctx.fillRect(lx, T + 6, 10, 10); ctx.fillStyle = '#26262A'; ctx.fillText(s.label, lx + 14, T + 11);
-          lx += 26 + ctx.measureText(s.label).width;
+        keys.forEach(function (k) {
+          var c = k.s.color || PB.color.series[series.indexOf(k.s) % PB.color.series.length];
+          var top = 14 + k.row * 16;
+          ctx.fillStyle = c; ctx.fillRect(k.x, top + 6, 10, 10); ctx.fillStyle = '#26262A'; ctx.fillText(k.text, k.x + 14, top + 11);
         });
       }
       var axes = ay.label && ax.label ? ay.label + ' against ' + ax.label : ay.label || ax.label;
