@@ -167,7 +167,12 @@ an AppArmor profile. Never run it with `--no-sandbox`.
   figure differs from the one published, or if the page is over the size
   limit. Canvas text that runs off a lab's canvas or onto other text at phone
   width is printed as a note and doesn't stop it. Without `PUBLISH=1` it only
-  writes the page to `tmp/`.
+  writes the page to `tmp/`. With `--fix` (and the `LLM_*` settings), the labs
+  QA flags are first written again by the model, in up to two rounds, with
+  their lessons' prose kept and nothing reviewed again. A rewrite replaces a
+  lab only if QA passes it with fewer notes than the lab had, and finds no
+  problem on the page with it. A dry run saves nothing; with `PUBLISH=1` the
+  rewritten lessons are stored with the page.
 - **Telegram:** with `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` set, a
   publishing server posts each new course to the channel once; a rebuild or
   a republish doesn't post it again. A failed post is noted with the course's

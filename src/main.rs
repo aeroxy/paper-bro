@@ -17,6 +17,7 @@ mod telegram;
 mod web;
 
 use anyhow::{Context, Result, bail};
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::IntoFuture;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -25,8 +26,9 @@ const USAGE: &str = "usage: paper-bro <command>
 
   serve            run the site, the admin listener and the build workers
   build ID         build one paper's course in the foreground (resumes from checkpoints)
-  republish ID     rebuild a finished course's page from its stored lessons with the
-                   current shell, check it in the browser, and update it (no model calls)
+  republish ID [--fix]  rebuild a finished course's page from its stored lessons with
+                   the current shell, check it in the browser, and update it (no model
+                   calls). With --fix, the labs QA flags are written again first, prose kept
   announce [ID]    post a published course (default: every one not posted yet) to the
                    Telegram channel, once; without PUBLISH=1 it prints the messages.
                    With --again, post one whose earlier post may or may not have arrived
@@ -54,8 +56,14 @@ async fn run() -> Result<()> {
             build(&id.id).await
         }
         Some("republish") => {
-            let id = args.get(1).and_then(|s| arxiv::PaperId::parse(s)).context("usage: republish <arxiv id>")?;
-            republish(&id.id).await
+            let usage = "usage: republish <arxiv id> [--fix]";
+            let id = args.get(1).and_then(|s| arxiv::PaperId::parse(s)).context(usage)?;
+            let fix = match args.get(2).map(String::as_str) {
+                None => false,
+                Some("--fix") => true,
+                Some(_) => bail!(usage),
+            };
+            republish(&id.id, fix).await
         }
         Some("announce") => {
             let again = args[1..].iter().any(|a| a == "--again");
@@ -227,12 +235,19 @@ async fn build(id: &str) -> Result<()> {
 /// the current shell (labkit, runtime, styles), run browser QA on it, and
 /// publish it in place. The lessons are the ones that were reviewed; nothing
 /// is regenerated, so this costs nothing and changes only the shell.
-async fn republish(id: &str) -> Result<()> {
-    // It makes no model calls, so it does not ask for model settings.
-    let cfg = config::Config::from_env_for(false)?;
-    let app = app::App::new(cfg).await?;
+///
+/// With `fix`, the labs QA flags are first written again by the model, their
+/// lessons' prose kept (`fix_flagged`). Nothing else is written or reviewed
+/// again: only those labs can change, and only for the better by QA's count.
+async fn republish(id: &str, fix: bool) -> Result<()> {
+    // Only --fix calls the model, so only it asks for model settings.
+    let cfg = config::Config::from_env_for(fix)?;
+    let app = Arc::new(app::App::new(cfg).await?);
     let pool = &app.pool;
     let (meta, row, outline, lessons) = stored(pool, id).await?;
+    if app.cfg.publish && (row.aero_url.is_none() || row.aero_page_id.as_deref() == Some("preview")) {
+        bail!("{id} has no published page to update");
+    }
     let problems = course::plan_problems(&outline);
     if !problems.is_empty() {
         bail!("the stored plan is broken ({}); fix its outline first, nothing was published", problems.join("; "));
@@ -300,25 +315,118 @@ async fn republish(id: &str) -> Result<()> {
             println!("note: lab {}: {p}", l.lesson);
         }
     }
-    if !failing.is_empty() || !report.page_problems.is_empty() {
+    if !report.page_problems.is_empty() {
         bail!("browser QA found problems; nothing was published");
     }
+    let (lessons, changed) = if fix { fix_flagged(&app, &c, &report).await? } else { (lessons.clone(), Vec::new()) };
+    // A lab that fails QA is never published, so one that --fix couldn't mend stops it too.
+    if report.labs.iter().any(|l| !l.ok && !changed.contains(&(l.lesson - 1))) {
+        bail!("browser QA found problems; nothing was published");
+    }
+    let html = if changed.is_empty() {
+        html
+    } else {
+        let html = course::assemble(&course::Course { lessons: &lessons, ..c }, &origin);
+        course::check_size(&html)?;
+        html
+    };
+    let rewritten = if changed.is_empty() { String::new() } else { format!("; lab {} written again", numbers(changed.iter())) };
     if app.cfg.publish {
-        if row.aero_url.is_none() || row.aero_page_id.as_deref() == Some("preview") {
-            bail!("{id} has no published page to update");
+        // The new lessons are saved before the page goes out: should the
+        // commit fail, the next republish publishes them.
+        for &i in &changed {
+            db::put_artifact(pool, id, &format!("lesson:{:02}", i + 1), &serde_json::to_string(&lessons[i])?).await?;
         }
         let alias = arxiv::alias(id);
         github::commit(&app.cfg.github, &[(github::page_path(&alias), Some(html.as_str()))], &format!("Republish arXiv:{id}")).await?;
         db::put_artifact(pool, id, "html", &html).await?;
         let url = github::page_url(&app.cfg.github, &alias);
-        println!("republished {id}: {url} ({} KB), QA clean on {} labs", html.len() / 1024, labs.len());
+        println!("republished {id}: {url} ({} KB), QA clean on {} labs{rewritten}", html.len() / 1024, labs.len());
     } else {
         std::fs::create_dir_all("tmp")?;
         let out = format!("tmp/{}.html", arxiv::alias(id));
         std::fs::write(&out, &html)?;
-        println!("dry run: wrote {out} ({} KB), QA clean on {} labs; PUBLISH=1 updates the page", html.len() / 1024, labs.len());
+        println!("dry run: wrote {out} ({} KB), QA clean on {} labs{rewritten}; PUBLISH=1 updates the page", html.len() / 1024, labs.len());
     }
     Ok(())
+}
+
+/// `republish --fix`: the labs QA flagged in `report` (canvas text that
+/// doesn't fit a phone, or a lab that fails) written again by the model with
+/// their lessons' prose kept, in up to two rounds. A rewrite replaces a lab
+/// only when QA passes it with fewer phone notes than the lab it replaces,
+/// and the page with it; otherwise the lab stays as it was. Returns the
+/// lessons and which changed.
+async fn fix_flagged(app: &Arc<app::App>, c: &course::Course<'_>, report: &qa::Report) -> Result<(Vec<course::Lesson>, Vec<usize>)> {
+    // How far a lab is from fitting: one that fails is further than any number of notes.
+    let score = |r: &qa::LabReport| if r.ok { r.phone.len() } else { usize::MAX };
+    let found = |r: &qa::LabReport| r.problems.iter().chain(&r.phone).cloned().collect::<Vec<_>>();
+    // Each flagged lab's best version so far: how far it is, and what QA found in it.
+    let mut best: BTreeMap<usize, (usize, Vec<String>)> =
+        report.labs.iter().filter(|r| score(r) > 0).map(|r| (r.lesson - 1, (score(r), found(r)))).collect();
+    let mut lessons = c.lessons.to_vec();
+    let mut changed = BTreeSet::new();
+    if best.is_empty() {
+        return Ok((lessons, Vec::new()));
+    }
+    let paper = pipeline::read_paper(app, c.meta).await?;
+    let mut spent = 0.0;
+    for round in 1..=2 {
+        let todo: BTreeMap<usize, Vec<String>> = best.iter().filter(|(_, (s, _))| *s > 0).map(|(&i, (_, p))| (i, p.clone())).collect();
+        if todo.is_empty() {
+            break;
+        }
+        println!("round {round}: writing lab {} again", numbers(todo.keys()));
+        let (fixed, usage) = pipeline::fix_labs(app, c.meta, &paper, c.outline, &lessons, &todo).await;
+        spent += usage["cost_usd"].as_f64().unwrap_or(0.0);
+        let mut candidate = lessons.clone();
+        let mut tried = Vec::new();
+        for (i, rewrite) in fixed {
+            match rewrite {
+                Ok(l) => {
+                    candidate[i] = l;
+                    tried.push(i);
+                }
+                Err(e) => println!("lab {}: not written again: {e:#}", i + 1),
+            }
+        }
+        if tried.is_empty() {
+            continue;
+        }
+        let trial = course::Course { lessons: &candidate, ..*c };
+        let checked = qa::run(qa::Input {
+            course_html: course::assemble(&trial, qa::ORIGIN),
+            lab_pages: tried.iter().map(|&i| (i + 1, course::lab_page(&trial, qa::ORIGIN, i))).collect(),
+            figure_prefix: Some(format!("https://arxiv.org/html/{}", c.meta.id)),
+            chrome: &app.cfg.chrome,
+            screenshots: false,
+        })
+        .await?;
+        // The page passed before this round, so a problem on it now comes from
+        // a rewrite (QA lists a lab's request to an outside URL there): keep none.
+        if !checked.page_problems.is_empty() {
+            println!("round {round}: no rewrite kept, the page has problems with them: {}", checked.page_problems.join("; "));
+            continue;
+        }
+        for i in tried {
+            let Some(r) = checked.lab(i + 1) else { continue };
+            if score(r) < best[&i].0 {
+                lessons[i] = candidate[i].clone();
+                changed.insert(i);
+                best.insert(i, (score(r), found(r)));
+                println!("lab {}: rewrite kept, {} phone note(s) left", i + 1, r.phone.len());
+            } else {
+                println!("lab {}: rewrite not kept: {}", i + 1, found(r).join("; "));
+            }
+        }
+    }
+    println!("model spend: ${spent:.2} at the pipeline's prices");
+    Ok((lessons, changed.into_iter().collect()))
+}
+
+/// Lessons (from 0) as the numbers a reader sees: "2, 5".
+fn numbers<'a>(lessons: impl Iterator<Item = &'a usize>) -> String {
+    lessons.map(|i| (i + 1).to_string()).collect::<Vec<_>>().join(", ")
 }
 
 /// A finished course as stored: its paper, its row, and the outline and
