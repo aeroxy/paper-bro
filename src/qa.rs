@@ -85,6 +85,11 @@ pub struct LabReport {
     /// width. Not a failure: `ok` doesn't count it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub phone: Vec<String>,
+    /// How much canvas text those notes are about, counted in full where a
+    /// note shows a few: each text past its canvas's edge, and each pair
+    /// drawn over each other.
+    #[serde(default)]
+    pub phone_misplaced: usize,
     /// Whether that check ran to the end: if it didn't, an empty `phone`
     /// says nothing about the lab.
     #[serde(default)]
@@ -450,8 +455,9 @@ async fn check_phone(browser: &Browser, served: &Arc<Served>, n: usize, r: &mut 
                     hung = true;
                 }
                 Ok(v) => match phone_texts(&v.as_str().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null)) {
-                    Ok(notes) => {
+                    Ok((notes, misplaced)) => {
                         r.phone = notes;
+                        r.phone_misplaced = misplaced;
                         r.phone_measured = true;
                     }
                     Err(why) => log::warn!("qa lab {n}: {why}"),
@@ -482,25 +488,28 @@ async fn check_phone(browser: &Browser, served: &Arc<Served>, n: usize, r: &mut 
 }
 
 /// What the canvas text check at phone width means: one note per canvas and
-/// kind, text off the canvas or over other text, with a few examples each.
-/// Err when the check couldn't run, which is QA's problem, not the lab's.
-fn phone_texts(v: &Value) -> Result<Vec<String>, String> {
+/// kind, text off the canvas or over other text, with a few examples each;
+/// and how much text the notes are about in all. Err when the check
+/// couldn't run, which is QA's problem, not the lab's.
+fn phone_texts(v: &Value) -> Result<(Vec<String>, usize), String> {
+    // The text, ids and error are the lab's own, and a note is printed to a
+    // terminal (republish) and put in a prompt: control characters are written out.
+    let printable = |s: &str| s.chars().map(|c| if c.is_control() { c.escape_default().to_string() } else { c.to_string() }).collect::<String>();
     if v.is_null() {
         return Err("the canvas text check returned no result".into());
     }
     if let Some(e) = v["error"].as_str() {
-        return Err(format!("the canvas text check failed: {e}"));
+        return Err(format!("the canvas text check failed: {}", printable(&e.chars().take(200).collect::<String>())));
     }
     let found = v["found"].as_array().ok_or("the canvas text check returned no list")?;
     let total = v["canvases"].as_u64().unwrap_or(0);
-    // The text and ids are the lab's own, and a note is printed to a terminal
-    // (republish) and put in a prompt: control characters are written out.
-    let printable = |s: &str| s.chars().map(|c| if c.is_control() { c.escape_default().to_string() } else { c.to_string() }).collect::<String>();
     let quote = |s: &Value| format!("\"{}\"", printable(s.as_str().unwrap_or("")));
-    let more = |shown: usize, all: u64| if all as usize > shown { format!(", and {} more", all as usize - shown) } else { String::new() };
+    let more = |shown: usize, all: usize| if all > shown { format!(", and {} more", all - shown) } else { String::new() };
     // Numbers are read as numbers, so nothing else in their place is printed.
     let int = |v: &Value| v.as_i64().unwrap_or(0);
-    let mut out = Vec::new();
+    // A count is never below the examples shown with it.
+    let count = |v: &Value, shown: usize| (v.as_u64().unwrap_or(0) as usize).max(shown);
+    let (mut out, mut misplaced) = (Vec::new(), 0);
     for c in found {
         let name = match c["id"].as_str().filter(|id| !id.is_empty()) {
             Some(id) => format!("the canvas #{}", printable(id)),
@@ -513,8 +522,9 @@ fn phone_texts(v: &Value) -> Result<Vec<String>, String> {
             .flatten()
             .map(|t| format!("{} (x {} to {} px)", quote(&t["text"]), int(&t["from"]), int(&t["to"])))
             .collect();
+        let off_n = count(&c["offN"], off.len());
         if !off.is_empty() {
-            out.push(format!("{lead}, and this text runs past its edge: {}{}", off.join(", "), more(off.len(), c["offN"].as_u64().unwrap_or(0))));
+            out.push(format!("{lead}, and this text runs past its edge: {}{}", off.join(", "), more(off.len(), off_n)));
         }
         let hit: Vec<String> = c["hit"]
             .as_array()
@@ -522,11 +532,13 @@ fn phone_texts(v: &Value) -> Result<Vec<String>, String> {
             .flatten()
             .map(|p| format!("{} over {}", quote(&p[1]), quote(&p[0])))
             .collect();
+        let hit_n = count(&c["hitN"], hit.len());
         if !hit.is_empty() {
-            out.push(format!("{lead}, and text is drawn over other text: {}{}", hit.join(", "), more(hit.len(), c["hitN"].as_u64().unwrap_or(0))));
+            out.push(format!("{lead}, and text is drawn over other text: {}{}", hit.join(", "), more(hit.len(), hit_n)));
         }
+        misplaced += off_n + hit_n;
     }
-    Ok(out)
+    Ok((out, misplaced))
 }
 
 /// What the figure check's result means for the page. A check that could not
@@ -655,14 +667,17 @@ mod tests {
             {"id": "jury", "n": 1, "width": 330, "off": [], "offN": 0, "hit": [["Juror 4", "Juror 5"]], "hitN": 3},
             {"id": "", "n": 2, "width": 330, "off": [{"text": "Δt = 45000 ticks", "from": 286, "to": 374}], "offN": 1, "hit": [], "hitN": 0},
         ]});
+        let (notes, misplaced) = phone_texts(&found).unwrap();
         assert_eq!(
-            phone_texts(&found).unwrap(),
+            notes,
             [
                 "at phone width the canvas #jury is 330 px wide, and text is drawn over other text: \"Juror 5\" over \"Juror 4\", and 2 more",
                 "at phone width canvas 2 of 3 is 330 px wide, and this text runs past its edge: \"Δt = 45000 ticks\" (x 286 to 374 px)",
             ]
         );
-        assert!(phone_texts(&json!({"canvases": 2, "found": []})).unwrap().is_empty());
+        // All of it counts, not just the examples: three pairs and one text.
+        assert_eq!(misplaced, 4);
+        assert_eq!(phone_texts(&json!({"canvases": 2, "found": []})).unwrap(), (vec![], 0));
     }
 
     #[test]
@@ -670,20 +685,26 @@ mod tests {
         let found = json!({"canvases": 1, "found": [
             {"id": "c\u{1b}]0;x\u{7}", "n": 1, "width": 330, "off": [{"text": "\u{1b}[2Jgain", "from": 300, "to": 360}], "offN": 1, "hit": [], "hitN": 0},
         ]});
-        let notes = phone_texts(&found).unwrap();
+        let (notes, _) = phone_texts(&found).unwrap();
         assert_eq!(notes, ["at phone width the canvas #c\\u{1b}]0;x\\u{7} is 330 px wide, and this text runs past its edge: \"\\u{1b}[2Jgain\" (x 300 to 360 px)"]);
         assert!(!notes[0].chars().any(char::is_control));
         // The lab can send the message itself, with text where the numbers go.
         let spoofed = json!({"canvases": 1, "found": [
             {"id": "", "n": "\u{9b}2J", "width": "\u{9d}0;x", "off": [{"text": "a", "from": "\u{9b}H", "to": -4}], "offN": 1, "hit": [], "hitN": 0},
         ]});
-        assert_eq!(phone_texts(&spoofed).unwrap(), ["at phone width canvas 0 of 1 is 0 px wide, and this text runs past its edge: \"a\" (x 0 to -4 px)"]);
+        assert_eq!(phone_texts(&spoofed).unwrap().0, ["at phone width canvas 0 of 1 is 0 px wide, and this text runs past its edge: \"a\" (x 0 to -4 px)"]);
+        // Nor does a count below the examples it comes with make the lab look better.
+        let shown = json!({"canvases": 1, "found": [{"id": "c", "n": 1, "width": 330, "off": [{"text": "a", "from": 1, "to": 2}], "offN": "0", "hit": [["b", "c"]], "hitN": 0}]});
+        assert_eq!(phone_texts(&shown).unwrap().1, 2);
     }
 
     #[test]
     fn a_canvas_text_check_that_could_not_run_is_not_the_labs_problem() {
         assert_eq!(phone_texts(&Value::Null).unwrap_err(), "the canvas text check returned no result");
         assert_eq!(phone_texts(&json!({"error": "TypeError: x"})).unwrap_err(), "the canvas text check failed: TypeError: x");
+        // The error is the lab's to send too.
+        let said = phone_texts(&json!({"error": format!("\u{1b}]0;x\u{7}{}", "y".repeat(500))})).unwrap_err();
+        assert!(said.starts_with("the canvas text check failed: \\u{1b}]0;x\\u{7}y") && said.len() < 260, "{said}");
     }
 
     #[test]

@@ -368,8 +368,9 @@ async fn republish(id: &str, fix: bool) -> Result<()> {
 /// `republish --fix`: the labs QA flagged in `report` (canvas text that
 /// doesn't fit a phone, or a lab that fails) written again by the model with
 /// their lessons' prose kept, in up to two rounds. A rewrite replaces a lab
-/// only when QA passes it with fewer phone notes than the lab it replaces,
-/// and the page with it; otherwise the lab stays as it was. Returns the
+/// only when QA passes it with less canvas text out of place at phone width
+/// than the lab it replaces (`score`), and the page with it; otherwise the
+/// lab stays as it was. Returns the
 /// lessons and which changed. `paper` is arXiv's HTML rendering of the
 /// paper, as republish read it; without one, the e-print is read.
 async fn fix_flagged(
@@ -448,7 +449,7 @@ async fn fix_flagged(
                     lessons[i] = candidate[i].clone();
                     changed.insert(i);
                     best.insert(i, (score(r), found(r)));
-                    println!("lab {}: rewrite kept, {} phone note(s) left", i + 1, r.phone.len());
+                    println!("lab {}: rewrite kept, {} phone note(s) left ({} text(s) out of place)", i + 1, r.phone.len(), r.phone_misplaced);
                 }
                 Err(why) => println!("lab {}: rewrite not kept: {why}", i + 1),
             }
@@ -480,10 +481,11 @@ fn put_back(checked: &qa::Report, tried: &[usize]) -> Vec<usize> {
     if checked.page_problems.is_empty() || failed.len() == tried.len() { Vec::new() } else { failed }
 }
 
-/// How far a lab QA checked is from fitting a phone: one that fails is
-/// further than any number of notes.
+/// How far a lab QA checked is from fitting a phone: how much of its canvas
+/// text is out of place there, all of it and not just the notes (one note
+/// can stand for one text or forty); one that fails is further than any.
 fn score(r: &qa::LabReport) -> usize {
-    if r.ok { r.phone.len() } else { usize::MAX }
+    if r.ok { r.phone_misplaced } else { usize::MAX }
 }
 
 /// What QA found in a lab: its problems, then its phone notes.
@@ -689,7 +691,7 @@ async fn qa_sample(skip_hang: bool) -> Result<()> {
     println!("QA took {:.1}s", started.elapsed().as_secs_f64());
     println!("page: {:?}", report.page_problems);
     for l in &report.labs {
-        println!("lab {} ok={} problems={:?} phone={:?}", l.lesson, l.ok, l.problems, l.phone);
+        println!("lab {} ok={} problems={:?} phone={:?} misplaced={}", l.lesson, l.ok, l.problems, l.phone, l.phone_misplaced);
     }
     // The sample is only worth running if QA gives each lab the right verdict.
     let mut wrong: Vec<String> = report
@@ -721,6 +723,11 @@ async fn qa_sample(skip_hang: bool) -> Result<()> {
         // A lab that passes has had its text measured; if not, the recorder broke.
         if l.ok && !l.phone_measured {
             wrong.push(format!("lab {} ({name}): its canvas text at phone width wasn't measured", l.lesson));
+        }
+        // The count is of the text the notes are about: none without a note,
+        // and never less than one a note.
+        if (l.phone_misplaced == 0) != l.phone.is_empty() || l.phone_misplaced < l.phone.len() {
+            wrong.push(format!("lab {} ({name}): {} phone note(s) but {} text(s) counted out of place", l.lesson, l.phone.len(), l.phone_misplaced));
         }
     }
     let expected: &[(&str, &str)] = if skip_hang {
@@ -754,6 +761,7 @@ mod tests {
             ok,
             problems: if ok { Vec::new() } else { vec!["the lab threw an error while starting".into()] },
             phone: phone.iter().map(|s| s.to_string()).collect(),
+            phone_misplaced: phone.len(),
             phone_measured: measured,
             ..Default::default()
         }
@@ -761,7 +769,7 @@ mod tests {
 
     #[test]
     fn a_rewrite_replaces_a_lab_only_when_qa_measures_it_nearer_to_fitting() {
-        // The lab it would replace has two phone notes.
+        // The lab it would replace has two texts out of place, one per note.
         assert!(beats(&checked(true, &["one"], true), 2).is_ok());
         assert!(beats(&checked(true, &[], true), 2).is_ok());
         assert_eq!(beats(&checked(true, &["one", "two"], true), 2).unwrap_err(), "one; two");
@@ -769,6 +777,12 @@ mod tests {
         assert_eq!(beats(&checked(true, &[], false), 2).unwrap_err(), "its canvas text at phone width couldn't be measured");
         // One that passes, notes and all, beats one that fails.
         assert!(beats(&checked(true, &["one", "two", "three"], true), usize::MAX).is_ok());
+        // Counted in full, not by notes: one note over 20 texts past the edge
+        // down to one over 1 is nearer; two notes over one text each, up to
+        // one note over 40 overlaps, is not.
+        let over = |notes: &[&str], misplaced| qa::LabReport { phone_misplaced: misplaced, ..checked(true, notes, true) };
+        assert!(beats(&over(&["one"], 1), 20).is_ok());
+        assert_eq!(beats(&over(&["one"], 40), 2).unwrap_err(), "one");
     }
 
     #[test]
