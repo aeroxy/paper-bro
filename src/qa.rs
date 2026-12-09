@@ -507,9 +507,11 @@ fn phone_texts(v: &Value) -> Result<(Vec<String>, usize), String> {
     let more = |shown: usize, all: usize| if all > shown { format!(", and {} more", all - shown) } else { String::new() };
     // Numbers are read as numbers, so nothing else in their place is printed.
     let int = |v: &Value| v.as_i64().unwrap_or(0);
-    // A count is never below the examples shown with it.
+    // A count is never below the examples shown with it, and goes in only with
+    // them, so the notes always account for the total. The lab can send the
+    // numbers too, so the total stops at the largest usize rather than wrap.
     let count = |v: &Value, shown: usize| (v.as_u64().unwrap_or(0) as usize).max(shown);
-    let (mut out, mut misplaced) = (Vec::new(), 0);
+    let (mut out, mut misplaced) = (Vec::new(), 0usize);
     for c in found {
         let name = match c["id"].as_str().filter(|id| !id.is_empty()) {
             Some(id) => format!("the canvas #{}", printable(id)),
@@ -525,6 +527,7 @@ fn phone_texts(v: &Value) -> Result<(Vec<String>, usize), String> {
         let off_n = count(&c["offN"], off.len());
         if !off.is_empty() {
             out.push(format!("{lead}, and this text runs past its edge: {}{}", off.join(", "), more(off.len(), off_n)));
+            misplaced = misplaced.saturating_add(off_n);
         }
         let hit: Vec<String> = c["hit"]
             .as_array()
@@ -535,8 +538,8 @@ fn phone_texts(v: &Value) -> Result<(Vec<String>, usize), String> {
         let hit_n = count(&c["hitN"], hit.len());
         if !hit.is_empty() {
             out.push(format!("{lead}, and text is drawn over other text: {}{}", hit.join(", "), more(hit.len(), hit_n)));
+            misplaced = misplaced.saturating_add(hit_n);
         }
-        misplaced += off_n + hit_n;
     }
     Ok((out, misplaced))
 }
@@ -696,6 +699,15 @@ mod tests {
         // Nor does a count below the examples it comes with make the lab look better.
         let shown = json!({"canvases": 1, "found": [{"id": "c", "n": 1, "width": 330, "off": [{"text": "a", "from": 1, "to": 2}], "offN": "0", "hit": [["b", "c"]], "hitN": 0}]});
         assert_eq!(phone_texts(&shown).unwrap().1, 2);
+        // Nor a count with no example, which no note would account for.
+        let bare = json!({"canvases": 1, "found": [{"id": "c", "n": 1, "width": 330, "off": [], "offN": 5, "hit": [], "hitN": 7}]});
+        assert_eq!(phone_texts(&bare).unwrap(), (vec![], 0));
+        // And counts that add up past u64 stop at the top instead of
+        // wrapping to 0, which would beat every lab (or panic in a debug build).
+        let huge = json!({"canvases": 1, "found": [
+            {"id": "c", "n": 1, "width": 330, "off": [{"text": "a", "from": 1, "to": 2}], "offN": u64::MAX, "hit": [["b", "c"]], "hitN": 1},
+        ]});
+        assert_eq!(phone_texts(&huge).unwrap().1, usize::MAX);
     }
 
     #[test]
