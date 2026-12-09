@@ -61,7 +61,7 @@ svg text{font-family:var(--sans)}
   table,button,.btn,.tag,.stat,.srow .val{overflow-wrap:break-word}
   .srow{grid-template-columns:minmax(0,1fr) auto;grid-auto-flow:row dense;row-gap:2px}
   .srow>input[type=range],.srow>select{grid-column:1/-1}
-  .srow>select{width:100%}
+  .srow>select{justify-self:stretch}
   #lab-root{overflow-x:auto;overflow-y:hidden}
 }
 /* Under a finger: controls at least 44 by 44 px (WCAG 2.5.5), so a small
