@@ -27,18 +27,26 @@
       set: function (v) { forget(this); d.set.call(this, v); }
     });
   });
-  // A clear or fill forgets the canvas's text only when it covers nearly all
-  // of the bitmap: a rectangle beside or past the canvas erases none of it.
+  // A clear, or a fill that paints over what is there, forgets the canvas's
+  // text only when it covers the bitmap but for a 5% margin, through the
+  // transform (turned or skewed too): each inner corner, taken back into the
+  // rectangle's own space, falls inside it. A rectangle beside or past the
+  // canvas, or a see-through fill, hides none of the text.
+  var inner = [[0.05, 0.05], [0.95, 0.05], [0.05, 0.95], [0.95, 0.95]];
   ['clearRect', 'fillRect'].forEach(function (name) {
     var paint = CTX[name];
     CTX[name] = function (x, y, w, h) {
       try {
-        var c = this.canvas, m = this.getTransform();
-        if (c && c.width) {
-          var x0 = m.a * x + m.e, x1 = x0 + m.a * w, y0 = m.d * y + m.f, y1 = y0 + m.d * h;
-          var wide = Math.min(c.width, Math.max(x0, x1)) - Math.max(0, Math.min(x0, x1));
-          var tall = Math.min(c.height, Math.max(y0, y1)) - Math.max(0, Math.min(y0, y1));
-          if (wide >= c.width * 0.9 && tall >= c.height * 0.9) forget(c);
+        var c = this.canvas, fs = this.fillStyle;
+        var hides = name === 'clearRect' || (this.globalAlpha === 1 && this.globalCompositeOperation === 'source-over' &&
+          (typeof fs !== 'string' || fs.charAt(0) === '#'));
+        if (c && c.width && hides) {
+          var back = this.getTransform().inverse();
+          var covers = inner.every(function (k) {
+            var p = back.transformPoint(new DOMPoint(k[0] * c.width, k[1] * c.height));
+            return (p.x - x) * (p.x - x - w) <= 0 && (p.y - y) * (p.y - y - h) <= 0;
+          });
+          if (covers) forget(c);
         }
       } catch (e) {}
       return paint.apply(this, arguments);
