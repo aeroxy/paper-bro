@@ -90,30 +90,35 @@
     cv.setAttribute('data-pb-named', '');
   };
   var list = function (xs) { return xs.filter(function (x) { return x !== '' && x != null; }).join(', '); };
-  // Text cut to fit `max` pixels in the context's font, ending in an ellipsis.
-  // It cuts between graphemes (what a reader sees as one character, an emoji
-  // with its modifiers included), and finds the cut by halving, so a long
-  // label costs a few measurements, not one per character. A cut that would
-  // come out no narrower than the text leaves the text as it is.
-  var segmenter = null;
-  var graphemes = function (text) {
-    if (!(window.Intl && Intl.Segmenter)) return Array.from(text);
-    segmenter = segmenter || new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-    return Array.from(segmenter.segment(text), function (g) { return g.segment; });
+  // Text width in a font, measured on a context of the kit's own, so nothing
+  // a lab left on its canvas's context (letter spacing, say) skews it.
+  var ruler = null;
+  var measure = function (font, text) {
+    ruler = ruler || document.createElement('canvas').getContext('2d');
+    ruler.font = font;
+    return ruler.measureText(text).width;
   };
-  var fit = function (ctx, text, max) {
-    text = text.replace(/\s+$/, '');
-    var whole = ctx.measureText(text).width;
-    if (whole <= max) return text;
-    var gs = graphemes(text), lo = 1, hi = gs.length - 1;
+  // Text cut to fit `max` pixels in `font`, ending in an ellipsis. It cuts
+  // between graphemes (what a reader sees as one character, an emoji with
+  // its modifiers included), and finds the cut by halving, so a long label
+  // costs a few measurements, not one per character. A cut that would come
+  // out no narrower leaves the text as it is, and so does a browser without
+  // Intl.Segmenter, rather than risk splitting a character.
+  var segmenter = null;
+  var fit = function (font, text, max) {
+    text = text.trim();
+    var whole = measure(font, text);
+    if (whole <= max || !(window.Intl && Intl.Segmenter)) return text;
+    segmenter = segmenter || new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+    var gs = Array.from(segmenter.segment(text), function (g) { return g.segment; }), lo = 1, hi = gs.length - 1;
     if (gs.length < 2) return text;
     var cut = function (n) { return gs.slice(0, n).join('').replace(/\s+$/, '') + '…'; };
     while (lo < hi) {
       var mid = Math.ceil((lo + hi) / 2);
-      if (ctx.measureText(cut(mid)).width <= max) lo = mid; else hi = mid - 1;
+      if (measure(font, cut(mid)) <= max) lo = mid; else hi = mid - 1;
     }
     var out = cut(lo);
-    return ctx.measureText(out).width < whole ? out : text;
+    return measure(font, out) < whole ? out : text;
   };
 
   // Canvases PB.plot made taller for a wrapped legend: the height each had
@@ -166,7 +171,6 @@
       // A canvas grown for an earlier legend goes back to its own height,
       // unless the lab has resized it since.
       if (!o.height && grew && cv.style.height === grew.style) H = grew.from;
-      var ctx = cv.getContext('2d');
       var xs = [], ys = [];
       series.forEach(function (s, si) {
         if (!s.points || !s.points.length) throw new Error('PB.plot: series ' + si + ' has no points');
@@ -187,18 +191,17 @@
       // to keep 80 px of plot under it grows. A label too long for a row of
       // its own is cut short with an ellipsis; the chart's name below still
       // carries all of it.
-      var named = series.filter(function (s) { return s.label; });
-      ctx.font = '11.5px Inter, sans-serif';
+      var named = series.filter(function (s) { return s.label; }), KEY = '11.5px Inter, sans-serif';
       var keys = [], kx = L + 10, row = 0;
       named.forEach(function (s) {
-        var text = fit(ctx, String(s.label), W - R - (L + 10) - 14), w = 14 + ctx.measureText(text).width;
+        var text = fit(KEY, String(s.label), W - R - (L + 10) - 14), w = 14 + measure(KEY, text);
         if (kx > L + 10 && kx + w > W - R) { row++; kx = L + 10; }
         keys.push({ s: s, text: text, x: kx, row: row });
         kx += w + 12;
       });
       var T = row ? 32 + row * 16 : 14, own = H;
       if (row && H - T - B < 80) H = T + B + 80;
-      ctx = hiDPI(cv, W, H);
+      var ctx = hiDPI(cv, W, H);
       if (H !== own) grown.set(cv, { from: own, style: cv.style.height }); else grown.delete(cv);
       var X = function (v) { return L + (v - x0) / (x1 - x0) * (W - L - R); };
       var Y = function (v) { return H - B - (v - y0) / (y1 - y0) * (H - T - B); };
@@ -213,7 +216,9 @@
       });
       ctx.strokeStyle = '#A1A1AA'; ctx.beginPath(); ctx.moveTo(L, T); ctx.lineTo(L, H - B); ctx.lineTo(W - R, H - B); ctx.stroke();
       if (ax.label) { ctx.fillStyle = '#52525B'; ctx.textAlign = 'center'; ctx.fillText(ax.label, (L + W - R) / 2, H - 16); }
-      if (ay.label) { ctx.save(); ctx.translate(12, (T + H - B) / 2); ctx.rotate(-Math.PI / 2); ctx.fillStyle = '#52525B'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(ay.label, 0, 0); ctx.restore(); }
+      // The y label runs up the left edge, centred on the plot, cut short if
+      // it would run off the canvas.
+      if (ay.label) { var cy = (T + H - B) / 2; ctx.save(); ctx.translate(12, cy); ctx.rotate(-Math.PI / 2); ctx.fillStyle = '#52525B'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(fit(ctx.font, String(ay.label), 2 * Math.min(cy, H - cy) - 4), 0, 0); ctx.restore(); }
       series.forEach(function (s, si) {
         var c = s.color || PB.color.series[si % PB.color.series.length], kind = s.kind || 'line';
         ctx.strokeStyle = c; ctx.fillStyle = c; ctx.lineWidth = 2;
