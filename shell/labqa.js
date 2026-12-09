@@ -35,11 +35,14 @@
   var opaqueStops = new WeakMap(), probe = document.createElement('canvas').getContext('2d');
   var addStop = CanvasGradient.prototype.addColorStop;
   CanvasGradient.prototype.addColorStop = function (offset, color) {
-    // A stop the gradient refuses (a bad color or offset) throws, and is no stop.
-    var added = addStop.apply(this, arguments);
+    // The color is read once, so the stop the gradient gets is the one judged
+    // here. A stop the gradient refuses (a bad color or offset) throws, and is
+    // no stop.
+    var css = String(color);
+    var added = addStop.call(this, offset, css);
     try {
       probe.fillStyle = '#000';
-      probe.fillStyle = color;
+      probe.fillStyle = css;
       opaqueStops.set(this, opaqueStops.get(this) !== false && solid(probe.fillStyle));
     } catch (e) {}
     return added;
