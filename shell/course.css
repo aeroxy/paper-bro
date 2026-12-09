@@ -132,7 +132,9 @@ section.lesson{padding:44px 0 48px;border-bottom:1px solid var(--border)}
 .quiz{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin-top:20px}
 .quiz .q{font-weight:700;font-size:16px;margin:6px 0 12px;letter-spacing:-.01em}
 .quiz .opts{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
-.quiz .opt{justify-content:flex-start;text-align:left;line-height:1.4;font-weight:500;overflow-wrap:anywhere}
+/* An answer is one run of text, like a step: as a flex button, every formula
+   and run of text in it became a column of its own. */
+.quiz .opt{display:block;text-align:left;line-height:1.4;font-weight:500}
 .quiz .opt.right{background:var(--status-soft);border-color:var(--status-300);color:var(--status-700)}
 .quiz .opt.wrong{background:var(--danger-soft);border-color:#FCA5A5;color:var(--danger-strong)}
 .quiz .fb{display:none;margin-top:10px;font-size:14px;color:var(--fg-2)}
