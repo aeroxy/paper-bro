@@ -27,22 +27,41 @@
       set: function (v) { forget(this); d.set.call(this, v); }
     });
   });
+  // Chrome writes a see-through color as rgba(…) or with a "/ alpha".
+  var solid = function (color) { return color.indexOf('rgba(') !== 0 && color.indexOf('/') < 0; };
+  // A gradient's stops can't be read back from it, so whether all of them
+  // are opaque is noted as it is built, each read in Chrome's own spelling.
+  // One with no stops paints nothing.
+  var opaqueStops = new WeakMap(), probe = document.createElement('canvas').getContext('2d');
+  var addStop = CanvasGradient.prototype.addColorStop;
+  CanvasGradient.prototype.addColorStop = function (offset, color) {
+    // A stop the gradient refuses (a bad color or offset) throws, and is no stop.
+    var added = addStop.apply(this, arguments);
+    try {
+      probe.fillStyle = '#000';
+      probe.fillStyle = color;
+      opaqueStops.set(this, opaqueStops.get(this) !== false && solid(probe.fillStyle));
+    } catch (e) {}
+    return added;
+  };
   // A clear, or a fill that paints over what is there, forgets the canvas's
   // text only when it covers the bitmap but for a 5% margin, through the
   // transform (turned or skewed too): each inner corner, taken back into the
   // rectangle's own space, falls inside it. A rectangle beside or past the
-  // canvas, or a see-through fill, hides none of the text.
+  // canvas hides none of the text, nor a fill it may show through: a
+  // see-through color or gradient, a pattern, a filter.
   var inner = [[0.05, 0.05], [0.95, 0.05], [0.05, 0.95], [0.95, 0.95]];
   ['clearRect', 'fillRect'].forEach(function (name) {
     var paint = CTX[name];
     CTX[name] = function (x, y, w, h) {
       try {
         var c = this.canvas, fs = this.fillStyle;
-        // Chrome writes a see-through color as rgba(…) or with a "/ alpha".
+        var opaque = typeof fs === 'string' ? solid(fs) : fs instanceof CanvasGradient && opaqueStops.get(fs) === true;
         var hides = name === 'clearRect' || (this.globalAlpha === 1 && this.globalCompositeOperation === 'source-over' &&
-          (typeof fs !== 'string' || (fs.indexOf('rgba(') !== 0 && fs.indexOf('/') < 0)));
-        // A rectangle whose place or size isn't a finite number draws nothing.
-        if (c && c.width && c.height && hides && isFinite(x) && isFinite(y) && isFinite(w) && isFinite(h)) {
+          (this.filter || 'none') === 'none' && opaque);
+        // A rectangle with no area, or whose place or size isn't a finite
+        // number, draws nothing.
+        if (c && c.width && c.height && hides && +w && +h && isFinite(x) && isFinite(y) && isFinite(w) && isFinite(h)) {
           var back = this.getTransform().inverse();
           var covers = inner.every(function (k) {
             var p = back.transformPoint(new DOMPoint(k[0] * c.width, k[1] * c.height));
