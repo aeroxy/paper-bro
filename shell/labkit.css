@@ -61,11 +61,12 @@ svg text{font-family:var(--sans)}
   .srow>select{width:100%}
   #lab-root{overflow-x:auto;overflow-y:hidden}
 }
-/* Under a finger: controls at least 44 px tall (WCAG 2.5.5), checkboxes and
+/* Under a finger: controls at least 44 by 44 px (WCAG 2.5.5), so a small
+   round button grows into a bigger circle and not a tall pill; checkboxes and
    radios 24 px (2.5.8). Labels are left alone, since labs put text, spans and
    subscripts in them. A mouse keeps the sizes above. */
 @media(pointer:coarse){
-  :where(button,select,input[type=range]){min-block-size:44px}
-  :where(input[type=checkbox],input[type=radio]){inline-size:24px;block-size:24px}
+  :where(button,select,input[type=range]){min-block-size:44px;min-inline-size:44px}
+  :where(input[type=checkbox],input[type=radio]){inline-size:24px;block-size:24px;flex:none}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
