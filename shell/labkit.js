@@ -66,6 +66,30 @@
     var c = cv.getContext('2d'); c.setTransform(d, 0, 0, d, 0, 0); return c;
   };
 
+  // A lab is laid out in a frame about 700 px wide, and on a phone the frame
+  // is 260 to 340. Canvas text placed for the wide frame runs past the
+  // canvas's edge there and is cut. Text that would keep at least half its
+  // width is drawn narrower instead, fitted between its anchor and the edge
+  // (fillText's maxWidth), so all of it shows; a smaller maxWidth of the
+  // lab's own still holds. Turned or mirrored text, and text that would
+  // lose more than half its width, is drawn as the lab asked.
+  var CTX = CanvasRenderingContext2D.prototype;
+  ['fillText', 'strokeText'].forEach(function (name) {
+    var draw = CTX[name];
+    CTX[name] = function (text, x, y, maxWidth) {
+      var c = this.canvas, m = arguments.length >= 3 && c && c.width ? this.getTransform() : null;
+      var cap = arguments.length > 3 && maxWidth !== undefined ? +maxWidth : Infinity;
+      if (!m || m.b || m.c || !(m.a > 0) || !(cap > 0)) return draw.apply(this, arguments);
+      var left = -m.e / m.a, right = (c.width - m.e) / m.a, a = this.textAlign, rtl = this.direction === 'rtl';
+      if (a === 'start') a = rtl ? 'right' : 'left';
+      else if (a === 'end') a = rtl ? 'left' : 'right';
+      var room = (a === 'center' ? 2 * Math.min(x - left, right - x) : a === 'right' ? x - left : right - x) - 2;
+      var w = Math.min(this.measureText(String(text)).width, cap);
+      if (!(w > room && room >= w / 2)) return draw.apply(this, arguments);
+      return draw.call(this, text, x, y, room);
+    };
+  });
+
   var finite = function (v, what) {
     if (typeof v !== 'number' || !isFinite(v)) throw new Error(what + ' is not a finite number (' + v + ')');
     return v;
@@ -257,8 +281,8 @@
       var lo = o.min != null ? o.min : Math.min.apply(null, flat), hi = o.max != null ? o.max : Math.max.apply(null, flat);
       var rows = o.rows || [], cols = o.cols || [], L = rows.length ? 70 : 8, T = cols.length ? 26 : 8;
       var W = cv.clientWidth || 600, cw = (W - L - 8) / m[0].length, ch = Math.min(44, cw);
-      var H = o.height || (T + ch * m.length + 8), ctx = hiDPI(cv, W, H);
-      ctx.clearRect(0, 0, W, H); ctx.font = '11px Inter, sans-serif';
+      var H = o.height || (T + ch * m.length + 8), ctx = hiDPI(cv, W, H), font = '11px Inter, sans-serif';
+      ctx.clearRect(0, 0, W, H); ctx.font = font;
       m.forEach(function (r, i) {
         r.forEach(function (v, j) {
           var t = hi === lo ? 0.5 : (v - lo) / (hi - lo);
@@ -266,13 +290,16 @@
           ctx.fillRect(L + j * cw, T + i * ch, cw - 2, ch - 2);
           if (o.digits != null && cw > 28) {
             ctx.fillStyle = t > 0.6 ? '#fff' : '#26262A'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-            ctx.fillText(v.toFixed(o.digits), L + j * cw + cw / 2 - 1, T + i * ch + ch / 2 - 1);
+            ctx.fillText(v.toFixed(o.digits), L + j * cw + cw / 2 - 1, T + i * ch + ch / 2 - 1, cw - 6);
           }
         });
       });
+      // A phone leaves each column a few pixels: a label is cut to its own
+      // column, and the row labels to the margin, rather than run into the
+      // next one or off the canvas.
       ctx.fillStyle = '#52525B';
-      rows.forEach(function (s, i) { ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.fillText(String(s), L - 6, T + i * ch + ch / 2); });
-      cols.forEach(function (s, j) { ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; ctx.fillText(String(s), L + j * cw + cw / 2, T - 6); });
+      rows.forEach(function (s, i) { ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.fillText(fit(font, String(s), L - 8), L - 6, T + i * ch + ch / 2); });
+      cols.forEach(function (s, j) { ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; ctx.fillText(fit(font, String(s), cw - 4), L + j * cw + cw / 2, T - 6); });
       var r = list(rows.map(String)), k = list(cols.map(String));
       describe(cv, 'Heatmap of ' + m.length + ' rows by ' + m[0].length + ' columns' + (r ? '; rows ' + r : '') + (k ? '; columns ' + k : ''));
     },
