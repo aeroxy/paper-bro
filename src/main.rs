@@ -322,6 +322,10 @@ async fn republish(id: &str, fix: bool) -> Result<()> {
         for p in &l.phone {
             println!("note: lab {}: {p}", l.lesson);
         }
+        // A lab whose check didn't finish has no notes without being clean: say so.
+        if l.ok && !l.phone_measured {
+            println!("note: lab {}: its canvas text at phone width couldn't be measured", l.lesson);
+        }
     }
     if !report.page_problems.is_empty() {
         bail!("browser QA found problems; nothing was published");
@@ -439,6 +443,11 @@ async fn fix_flagged(
         // Still a problem (QA lists a lab's request to an outside URL there
         // too, whichever page made it): keep none.
         if !checked.page_problems.is_empty() {
+            for &i in &tried {
+                if let Some(r) = checked.lab(i + 1).filter(|r| !r.ok) {
+                    println!("lab {}: rewrite not kept: {}", i + 1, found(r).join("; "));
+                }
+            }
             println!("round {round}: no rewrite kept, the page has problems with them: {}", checked.page_problems.join("; "));
             continue;
         }
