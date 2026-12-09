@@ -434,8 +434,7 @@ async fn fix_flagged(
         if !back.is_empty() {
             for &i in &back {
                 candidate[i] = lessons[i].clone();
-                let why = checked.lab(i + 1).map_or_else(|| "QA didn't report on it".to_string(), |r| found(r).join("; "));
-                println!("lab {}: rewrite not kept: {why}", i + 1);
+                println!("lab {}: rewrite not kept: {}", i + 1, why_not(checked.lab(i + 1)));
             }
             tried.retain(|i| !back.contains(i));
             checked = check_rewrites(app, c, &candidate, &tried).await?;
@@ -444,15 +443,19 @@ async fn fix_flagged(
         // too, whichever page made it): keep none.
         if !checked.page_problems.is_empty() {
             for &i in &tried {
-                if let Some(r) = checked.lab(i + 1).filter(|r| !r.ok) {
-                    println!("lab {}: rewrite not kept: {}", i + 1, found(r).join("; "));
+                let r = checked.lab(i + 1);
+                if r.is_none_or(|r| !r.ok) {
+                    println!("lab {}: rewrite not kept: {}", i + 1, why_not(r));
                 }
             }
             println!("round {round}: no rewrite kept, the page has problems with them: {}", checked.page_problems.join("; "));
             continue;
         }
         for i in tried {
-            let Some(r) = checked.lab(i + 1) else { continue };
+            let Some(r) = checked.lab(i + 1) else {
+                println!("lab {}: rewrite not kept: {}", i + 1, why_not(None));
+                continue;
+            };
             match beats(r, best[&i].0) {
                 Ok(()) => {
                     lessons[i] = candidate[i].clone();
@@ -512,11 +515,18 @@ fn fatal(e: &anyhow::Error) -> bool {
     )
 }
 
+/// Why a rewrite isn't kept, as QA saw it: what it found in the lab, or that
+/// it had no report on the lab at all.
+fn why_not(r: Option<&qa::LabReport>) -> String {
+    r.map_or_else(|| "QA didn't report on it".to_string(), |r| found(r).join("; "))
+}
+
 /// Whether a rewrite QA checked as `r` beats the lab it would replace, which
 /// is `best` from fitting: only one measured nearer does. The error says why not.
 fn beats(r: &qa::LabReport, best: usize) -> Result<(), String> {
     if score(r) >= best {
-        Err(found(r).join("; "))
+        let why = found(r).join("; ");
+        Err(if r.ok { format!("{} text(s) out of place, not fewer than the {best} it would replace: {why}", r.phone_misplaced) } else { why })
     } else if !r.phone_measured {
         // No notes from a check that didn't finish are not fewer notes.
         Err("its canvas text at phone width couldn't be measured".into())
@@ -781,7 +791,7 @@ mod tests {
         // The lab it would replace has two texts out of place, one per note.
         assert!(beats(&checked(true, &["one"], true), 2).is_ok());
         assert!(beats(&checked(true, &[], true), 2).is_ok());
-        assert_eq!(beats(&checked(true, &["one", "two"], true), 2).unwrap_err(), "one; two");
+        assert_eq!(beats(&checked(true, &["one", "two"], true), 2).unwrap_err(), "2 text(s) out of place, not fewer than the 2 it would replace: one; two");
         assert_eq!(beats(&checked(false, &[], false), 2).unwrap_err(), "the lab threw an error while starting");
         assert_eq!(beats(&checked(true, &[], false), 2).unwrap_err(), "its canvas text at phone width couldn't be measured");
         // One that passes, notes and all, beats one that fails.
@@ -791,7 +801,7 @@ mod tests {
         // one note over 40 overlaps, is not.
         let over = |notes: &[&str], misplaced| qa::LabReport { phone_misplaced: misplaced, ..checked(true, notes, true) };
         assert!(beats(&over(&["one"], 1), 20).is_ok());
-        assert_eq!(beats(&over(&["one"], 40), 2).unwrap_err(), "one");
+        assert_eq!(beats(&over(&["one"], 40), 2).unwrap_err(), "40 text(s) out of place, not fewer than the 2 it would replace: one");
     }
 
     #[test]
