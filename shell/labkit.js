@@ -215,9 +215,9 @@
         ctx.fillStyle = '#71717A'; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillText(label(t), X(t), H - B + 6);
       });
       ctx.strokeStyle = '#A1A1AA'; ctx.beginPath(); ctx.moveTo(L, T); ctx.lineTo(L, H - B); ctx.lineTo(W - R, H - B); ctx.stroke();
-      if (ax.label) { ctx.fillStyle = '#52525B'; ctx.textAlign = 'center'; ctx.fillText(ax.label, (L + W - R) / 2, H - 16); }
-      // The y label runs up the left edge, centred on the plot, cut short if
-      // it would run off the canvas.
+      // Each axis label is centred on the plot, and cut short if it would run
+      // off the canvas.
+      if (ax.label) { var cx = (L + W - R) / 2; ctx.fillStyle = '#52525B'; ctx.textAlign = 'center'; ctx.fillText(fit(ctx.font, String(ax.label), 2 * Math.min(cx, W - cx) - 4), cx, H - 16); }
       if (ay.label) { var cy = (T + H - B) / 2; ctx.save(); ctx.translate(12, cy); ctx.rotate(-Math.PI / 2); ctx.fillStyle = '#52525B'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(fit(ctx.font, String(ay.label), 2 * Math.min(cy, H - cy) - 4), 0, 0); ctx.restore(); }
       series.forEach(function (s, si) {
         var c = s.color || PB.color.series[si % PB.color.series.length], kind = s.kind || 'line';
