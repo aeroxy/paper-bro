@@ -340,6 +340,12 @@ async fn republish(id: &str, fix: bool) -> Result<()> {
     };
     let rewritten = if changed.is_empty() { String::new() } else { format!("; lab {} written again", numbers(changed.iter())) };
     if app.cfg.publish {
+        // A rebuild asked for while this ran would take these lessons for its
+        // own checkpoints, and this page would cover the one it publishes.
+        let now = db::course(pool, id).await?.context("no course for that paper")?;
+        if now.status != "ready" || now.finished_at != row.finished_at {
+            bail!("{id} was rebuilt, or queued to be, while this ran; nothing was published");
+        }
         // The new lessons are saved before the page goes out: should the
         // commit fail, the next republish publishes them.
         for &i in &changed {
