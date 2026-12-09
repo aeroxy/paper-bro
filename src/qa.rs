@@ -714,9 +714,10 @@ mod tests {
     fn a_canvas_text_check_that_could_not_run_is_not_the_labs_problem() {
         assert_eq!(phone_texts(&Value::Null).unwrap_err(), "the canvas text check returned no result");
         assert_eq!(phone_texts(&json!({"error": "TypeError: x"})).unwrap_err(), "the canvas text check failed: TypeError: x");
-        // The error is the lab's to send too.
+        // The error is the lab's to send too: its first 200 characters (six
+        // before the run of y), written out.
         let said = phone_texts(&json!({"error": format!("\u{1b}]0;x\u{7}{}", "y".repeat(500))})).unwrap_err();
-        assert!(said.starts_with("the canvas text check failed: \\u{1b}]0;x\\u{7}y") && said.len() < 260, "{said}");
+        assert_eq!(said, format!("the canvas text check failed: \\u{{1b}}]0;x\\u{{7}}{}", "y".repeat(194)));
     }
 
     #[test]
