@@ -93,22 +93,27 @@
   // Text cut to fit `max` pixels in the context's font, ending in an ellipsis.
   // It cuts between graphemes (what a reader sees as one character, an emoji
   // with its modifiers included), and finds the cut by halving, so a long
-  // label costs a few measurements, not one per character.
+  // label costs a few measurements, not one per character. A cut that would
+  // come out no narrower than the text leaves the text as it is.
+  var segmenter = null;
   var graphemes = function (text) {
-    if (window.Intl && Intl.Segmenter) {
-      return Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), function (g) { return g.segment; });
-    }
-    return Array.from(text);
+    if (!(window.Intl && Intl.Segmenter)) return Array.from(text);
+    segmenter = segmenter || new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+    return Array.from(segmenter.segment(text), function (g) { return g.segment; });
   };
   var fit = function (ctx, text, max) {
-    if (ctx.measureText(text).width <= max) return text;
+    text = text.replace(/\s+$/, '');
+    var whole = ctx.measureText(text).width;
+    if (whole <= max) return text;
     var gs = graphemes(text), lo = 1, hi = gs.length - 1;
+    if (gs.length < 2) return text;
     var cut = function (n) { return gs.slice(0, n).join('').replace(/\s+$/, '') + '…'; };
     while (lo < hi) {
       var mid = Math.ceil((lo + hi) / 2);
       if (ctx.measureText(cut(mid)).width <= max) lo = mid; else hi = mid - 1;
     }
-    return cut(lo);
+    var out = cut(lo);
+    return ctx.measureText(out).width < whole ? out : text;
   };
 
   // Canvases PB.plot made taller for a wrapped legend: the height each had
