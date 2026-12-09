@@ -70,5 +70,6 @@ svg text{font-family:var(--sans)}
 @media(pointer:coarse){
   :where(button,select,input[type=range]){min-block-size:44px;min-inline-size:44px}
   :where(input[type=checkbox],input[type=radio]){inline-size:24px;block-size:24px;flex:none}
+  :where(.btn){justify-content:center}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
