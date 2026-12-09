@@ -111,6 +111,10 @@
     return cut(lo);
   };
 
+  // Canvases PB.plot made taller for a wrapped legend: the height each had
+  // before, and the style height it was given.
+  var grown = new WeakMap();
+
   var PB = {
     color: {
       ink: '#0B0B0B', action: '#D85A30', status: '#2E6BE6', muted: '#A1A1AA', grid: '#E4E4E7',
@@ -152,7 +156,12 @@
     plot: function (cv, o) {
       o = o || {}; var series = o.series || [];
       if (!series.length) throw new Error('PB.plot: no series');
-      var W = cv.clientWidth || 600, H = o.height || cv.clientHeight || 260, ctx = hiDPI(cv, W, H);
+      if (!cv || !cv.getContext) throw new Error('PB.plot: not a canvas');
+      var W = cv.clientWidth || 600, H = o.height || cv.clientHeight || 260, grew = grown.get(cv);
+      // A canvas grown for an earlier legend goes back to its own height,
+      // unless the lab has resized it since.
+      if (!o.height && grew && cv.style.height === grew.style) H = grew.from;
+      var ctx = cv.getContext('2d');
       var xs = [], ys = [];
       series.forEach(function (s, si) {
         if (!s.points || !s.points.length) throw new Error('PB.plot: series ' + si + ' has no points');
@@ -167,12 +176,12 @@
       if (x1 === x0) { x0 -= 1; x1 += 1; } if (y1 === y0) { y0 -= 1; y1 += 1; }
       if (ay.max == null) y1 += (y1 - y0) * 0.08;
       var L = 46, R = 14, B = ax.label ? 40 : 28;
-      // The legend runs along the top of the plot. On a narrow canvas (a
-      // phone) it wraps onto more rows, and each extra row moves the plot
-      // down, so its last row sits where a single row always has. A label
-      // too long for a row of its own is cut short with an ellipsis; the
-      // chart's name below still carries all of it. A canvas too short to
-      // keep 40 px of plot under its legend grows.
+      // The legend runs along the top of the plot, a single row over its top
+      // edge, as it always has. On a narrow canvas (a phone) it wraps onto
+      // more rows, and then it sits wholly above the plot; a canvas too short
+      // to keep 80 px of plot under it grows. A label too long for a row of
+      // its own is cut short with an ellipsis; the chart's name below still
+      // carries all of it.
       var named = series.filter(function (s) { return s.label; });
       ctx.font = '11.5px Inter, sans-serif';
       var keys = [], kx = L + 10, row = 0;
@@ -182,8 +191,10 @@
         keys.push({ s: s, text: text, x: kx, row: row });
         kx += w + 12;
       });
-      var T = 14 + row * 16;
-      if (H - T - B < 40) { H = T + B + 40; ctx = hiDPI(cv, W, H); }
+      var T = row ? 32 + row * 16 : 14, own = H;
+      if (row && H - T - B < 80) H = T + B + 80;
+      ctx = hiDPI(cv, W, H);
+      if (H !== own) grown.set(cv, { from: own, style: cv.style.height }); else grown.delete(cv);
       var X = function (v) { return L + (v - x0) / (x1 - x0) * (W - L - R); };
       var Y = function (v) { return H - B - (v - y0) / (y1 - y0) * (H - T - B); };
       ctx.clearRect(0, 0, W, H);
