@@ -91,12 +91,24 @@
   };
   var list = function (xs) { return xs.filter(function (x) { return x !== '' && x != null; }).join(', '); };
   // Text cut to fit `max` pixels in the context's font, ending in an ellipsis.
-  // It cuts whole characters, so an emoji is never split.
+  // It cuts between graphemes (what a reader sees as one character, an emoji
+  // with its modifiers included), and finds the cut by halving, so a long
+  // label costs a few measurements, not one per character.
+  var graphemes = function (text) {
+    if (window.Intl && Intl.Segmenter) {
+      return Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), function (g) { return g.segment; });
+    }
+    return Array.from(text);
+  };
   var fit = function (ctx, text, max) {
     if (ctx.measureText(text).width <= max) return text;
-    var cs = Array.from(text);
-    while (cs.length > 1 && ctx.measureText(cs.join('') + '…').width > max) cs.pop();
-    return cs.join('').replace(/\s+$/, '') + '…';
+    var gs = graphemes(text), lo = 1, hi = gs.length - 1;
+    var cut = function (n) { return gs.slice(0, n).join('').replace(/\s+$/, '') + '…'; };
+    while (lo < hi) {
+      var mid = Math.ceil((lo + hi) / 2);
+      if (ctx.measureText(cut(mid)).width <= max) lo = mid; else hi = mid - 1;
+    }
+    return cut(lo);
   };
 
   var PB = {
