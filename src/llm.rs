@@ -632,6 +632,29 @@ mod tests {
         assert_eq!(err.to_string(), "model API rejected the request: stand-in HTTP 401: Webhook token not found: wk-x");
     }
 
+    #[tokio::test]
+    async fn an_outage_that_outlasts_every_attempt_is_unavailable() {
+        // Busy every time, and asking for no wait, so the test takes only the jitter.
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counter = calls.clone();
+        let app = Router::new().route(
+            "/v1/chat/completions",
+            post(move || {
+                let counter = counter.clone();
+                async move {
+                    counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    (StatusCode::SERVICE_UNAVAILABLE, [("retry-after", "0")], Json(json!({"error": "busy"})))
+                }
+            }),
+        );
+        let llm = Llm::new(&endpoint(serve(app).await), 1).unwrap();
+        let err = llm.chat(&request(vec![])).await.unwrap_err();
+        // `republish --fix` stops on this kind, so the error has to carry it.
+        assert!(matches!(err.downcast_ref::<LlmError>(), Some(LlmError::Unavailable(_))), "{err:#}");
+        assert_eq!(format!("{err:#}"), "stand-in failed 6 times: stand-in HTTP 503: busy");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), ATTEMPTS);
+    }
+
     #[test]
     fn a_cut_off_call_is_logged_with_its_tokens_and_how_its_answer_ends() {
         let used = Usage { prompt: 1000, cached: 0, completion: 32768, reasoning: 30000, cost_usd: 0.14, calls: 1 };
