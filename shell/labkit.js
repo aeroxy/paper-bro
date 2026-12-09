@@ -171,7 +171,8 @@
       // phone) it wraps onto more rows, and each extra row moves the plot
       // down, so its last row sits where a single row always has. A label
       // too long for a row of its own is cut short with an ellipsis; the
-      // chart's name below still carries all of it.
+      // chart's name below still carries all of it. A canvas too short to
+      // keep 40 px of plot under its legend grows.
       var named = series.filter(function (s) { return s.label; });
       ctx.font = '11.5px Inter, sans-serif';
       var keys = [], kx = L + 10, row = 0;
@@ -181,8 +182,8 @@
         keys.push({ s: s, text: text, x: kx, row: row });
         kx += w + 12;
       });
-      // At least 40 px of plot stays below the legend.
-      var T = 14 + Math.min(row * 16, Math.max(0, H - B - 54));
+      var T = 14 + row * 16;
+      if (H - T - B < 40) { H = T + B + 40; ctx = hiDPI(cv, W, H); }
       var X = function (v) { return L + (v - x0) / (x1 - x0) * (W - L - R); };
       var Y = function (v) { return H - B - (v - y0) / (y1 - y0) * (H - T - B); };
       ctx.clearRect(0, 0, W, H);
