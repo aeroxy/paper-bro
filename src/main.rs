@@ -58,10 +58,10 @@ async fn run() -> Result<()> {
         Some("republish") => {
             let usage = "usage: republish <arxiv id> [--fix]";
             let id = args.get(1).and_then(|s| arxiv::PaperId::parse(s)).context(usage)?;
-            let fix = match args.get(2).map(String::as_str) {
-                None => false,
-                Some("--fix") => true,
-                Some(_) => bail!(usage),
+            let fix = match &args[2..] {
+                [] => false,
+                [flag] if flag == "--fix" => true,
+                _ => bail!(usage),
             };
             republish(&id.id, fix).await
         }
@@ -239,14 +239,20 @@ async fn build(id: &str) -> Result<()> {
 /// With `fix`, the labs QA flags are first written again by the model, their
 /// lessons' prose kept (`fix_flagged`). Nothing else is written or reviewed
 /// again: only those labs can change, and only for the better by QA's count.
+/// A problem on the page, a lab that hangs among them, still stops it before
+/// any model call.
 async fn republish(id: &str, fix: bool) -> Result<()> {
     // Only --fix calls the model, so only it asks for model settings.
     let cfg = config::Config::from_env_for(fix)?;
     let app = Arc::new(app::App::new(cfg).await?);
     let pool = &app.pool;
     let (meta, row, outline, lessons) = stored(pool, id).await?;
-    if app.cfg.publish && (row.aero_url.is_none() || row.aero_page_id.as_deref() == Some("preview")) {
-        bail!("{id} has no published page to update");
+    if app.cfg.publish {
+        if row.aero_url.is_none() || row.aero_page_id.as_deref() == Some("preview") {
+            bail!("{id} has no published page to update");
+        }
+        // Before any model call or saved lesson: publishing needs the GitHub App.
+        github::check(&app.cfg.github).await?;
     }
     let problems = course::plan_problems(&outline);
     if !problems.is_empty() {
@@ -261,10 +267,12 @@ async fn republish(id: &str, fix: bool) -> Result<()> {
         bail!("a stored lesson ran on ({}); fix it first, nothing was published", broken.join("; "));
     }
     // Figures come from the paper's HTML rendering, which arXiv serves again.
-    let figures = match app.arxiv.html(id, meta.version).await? {
-        Some((url, html)) => ingest::from_latexml(&url, &html)?.figures,
-        None => Vec::new(),
+    // The rest of it is what --fix gives the model, so it is kept.
+    let html_paper = match app.arxiv.html(id, meta.version).await? {
+        Some((url, html)) => Some(ingest::from_latexml(&url, &html)?),
+        None => None,
     };
+    let figures = html_paper.as_ref().map(|p| p.figures.clone()).unwrap_or_default();
     // A lesson finds its figure by key. If arXiv's rendering has changed or
     // gone, stop rather than publish the course without those figures.
     let missing = course::missing_figures(&lessons, &figures);
@@ -318,7 +326,7 @@ async fn republish(id: &str, fix: bool) -> Result<()> {
     if !report.page_problems.is_empty() {
         bail!("browser QA found problems; nothing was published");
     }
-    let (lessons, changed) = if fix { fix_flagged(&app, &c, &report).await? } else { (lessons.clone(), Vec::new()) };
+    let (lessons, changed) = if fix { fix_flagged(&app, &c, &report, html_paper.as_ref()).await? } else { (lessons.clone(), Vec::new()) };
     // A lab that fails QA is never published, so one that --fix couldn't mend stops it too.
     if report.labs.iter().any(|l| !l.ok && !changed.contains(&(l.lesson - 1))) {
         bail!("browser QA found problems; nothing was published");
@@ -356,8 +364,14 @@ async fn republish(id: &str, fix: bool) -> Result<()> {
 /// their lessons' prose kept, in up to two rounds. A rewrite replaces a lab
 /// only when QA passes it with fewer phone notes than the lab it replaces,
 /// and the page with it; otherwise the lab stays as it was. Returns the
-/// lessons and which changed.
-async fn fix_flagged(app: &Arc<app::App>, c: &course::Course<'_>, report: &qa::Report) -> Result<(Vec<course::Lesson>, Vec<usize>)> {
+/// lessons and which changed. `paper` is the paper when republish has read
+/// it already, from arXiv's HTML rendering.
+async fn fix_flagged(
+    app: &Arc<app::App>,
+    c: &course::Course<'_>,
+    report: &qa::Report,
+    paper: Option<&ingest::Paper>,
+) -> Result<(Vec<course::Lesson>, Vec<usize>)> {
     // Each flagged lab's best version so far: how far it is, and what QA found in it.
     let mut best: BTreeMap<usize, (usize, Vec<String>)> =
         report.labs.iter().filter(|r| score(r) > 0).map(|r| (r.lesson - 1, (score(r), found(r)))).collect();
@@ -366,7 +380,14 @@ async fn fix_flagged(app: &Arc<app::App>, c: &course::Course<'_>, report: &qa::R
     if best.is_empty() {
         return Ok((lessons, Vec::new()));
     }
-    let paper = pipeline::read_paper(app, c.meta).await?;
+    let read;
+    let paper = match paper {
+        Some(p) => p,
+        None => {
+            read = pipeline::read_paper(app, c.meta).await?;
+            &read
+        }
+    };
     let mut spent = 0.0;
     for round in 1..=2 {
         let todo: BTreeMap<usize, Vec<String>> = best.iter().filter(|(_, (s, _))| *s > 0).map(|(&i, (_, p))| (i, p.clone())).collect();
@@ -374,8 +395,11 @@ async fn fix_flagged(app: &Arc<app::App>, c: &course::Course<'_>, report: &qa::R
             break;
         }
         println!("round {round}: writing lab {} again", numbers(todo.keys()));
-        let (fixed, usage) = pipeline::fix_labs(app, c.meta, &paper, c.outline, &lessons, &todo).await;
+        let (fixed, usage) = pipeline::fix_labs(app, c.meta, paper, c.outline, &lessons, &todo).await;
         spent += usage["cost_usd"].as_f64().unwrap_or(0.0);
+        if let Some(e) = fixed.iter().filter_map(|(_, r)| r.as_ref().err()).find(|e| fatal(e)) {
+            bail!("{e:#}; nothing was published (model spend so far: ${spent:.2} at the pipeline's prices)");
+        }
         let mut candidate = lessons.clone();
         let mut tried = Vec::new();
         for (i, rewrite) in fixed {
@@ -431,6 +455,13 @@ fn score(r: &qa::LabReport) -> usize {
 /// What QA found in a lab: its problems, then its phone notes.
 fn found(r: &qa::LabReport) -> Vec<String> {
     r.problems.iter().chain(&r.phone).cloned().collect()
+}
+
+/// An error that would fail every lab alike and won't mend by asking again:
+/// the API is out of credit, or rejects the request outright (a bad key, a
+/// request too large).
+fn fatal(e: &anyhow::Error) -> bool {
+    matches!(e.downcast_ref::<llm::LlmError>(), Some(llm::LlmError::Budget(_) | llm::LlmError::Rejected(_)))
 }
 
 /// Whether a rewrite QA checked as `r` beats the lab it would replace, which
@@ -701,5 +732,14 @@ mod tests {
         assert_eq!(beats(&checked(true, &[], false), 2).unwrap_err(), "its canvas text at phone width couldn't be measured");
         // One that passes, notes and all, beats one that fails.
         assert!(beats(&checked(true, &["one", "two", "three"], true), usize::MAX).is_ok());
+    }
+
+    #[test]
+    fn only_an_error_every_lab_would_meet_stops_a_fix() {
+        assert!(fatal(&llm::LlmError::Budget("out of credit".into()).into()));
+        assert!(fatal(&anyhow::Error::from(llm::LlmError::Rejected("HTTP 401: bad key".into())).context("lesson 3")));
+        assert!(!fatal(&anyhow::anyhow!("api HTTP 429: slow down").context("api failed 4 times")));
+        assert!(!fatal(&llm::LlmError::Refused("blocked".into(), Default::default()).into()));
+        assert!(!fatal(&anyhow::anyhow!("the lab uses `fetch(`, which labs may not use")));
     }
 }
